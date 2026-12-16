@@ -670,11 +670,11 @@ node test-stickers.mjs  # 表情包登记表：哈希 / 读写 / 查找 / 原子
 
 ### 抖音改造测试（外部工作目录）
 
-`F:\DSH\work\douyin-refactor\run-tests.mjs` 是统一 runner：跑 11 套、逐套核对期望计数（123/151/26/44/41/31/13/53/24/14/4，共 **524**）。在任意目录：
+`F:\DSH\work\douyin-refactor\run-tests.mjs` 是统一 runner：跑 11 套、逐套核对期望计数（128/151/26/44/41/31/13/53/24/14/4，共 **529**）。在任意目录：
 
 ```powershell
 node F:\DSH\work\douyin-refactor\run-tests.mjs
-# → TOTAL 524/524 · 失败套数=0
+# → TOTAL 529/529 · 失败套数=0
 ```
 
 新增测试要同时更新 runner 的 `SUITES` 和 `交接.md`；**不要**手抄数字到多处文档。这些测试文件不在插件包内（在 `douyin-refactor\`）。
