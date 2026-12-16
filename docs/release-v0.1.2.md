@@ -12,11 +12,11 @@
 插件按方法探测走两条路：老宿主维持命名空间，新宿主直接读 entry 配置并生成页面。
 
 **消息格式 v4 更新**：v4 废弃了 `source.kind === 'plugin'`，QQ 唤醒的轮次会整个失败。
-注入消息的 source 改为按宿主分叉，0.2.0 使用 producer-owned 的 `{ kind: 'plugin:dsh-qq-bridge' }`。
+注入消息的 source 改为按宿主分叉，0.2.0 使用 producer-owned 的 `{ kind: 'plugin:dsh-bridge-to-world' }`。
 
 **设置通道更新**：0.2.0 的宿主设置桥对第三方插件不给可写域。
-宿主半可选注入 `webServer`，挂一条只服务本机的 `GET/POST /api/qq-bridge/settings`，
-值存 `$DSH_HOME/qq-bridge-settings.json`；浏览器半在拿不到可写域时自动改走该接口。
+宿主半可选注入 `webServer`，挂一条只服务本机的 `GET/POST /api/bridge-to-world/settings`，
+值存 `$DSH_HOME/bridge-to-world-settings.json`；浏览器半在拿不到可写域时自动改走该接口。
 非 loopback 请求一律 403。
 
 **NapCat 操作按钮更新**：设置卡片展开后可以打开 WebUI、启动 NapCat、打开文件夹。
@@ -30,10 +30,10 @@
 卡片展开期间每 5 秒轮询一次，用于发现外部启动的 NapCat。
 
 **表情包更新**：群友发的图可以登记成表情包，之后按情绪或哈希再发出去。
-新工具 `qq_bridge_sticker` 有 3 个 action：`list`、`save`、`send`，图片本体用 `base64://` 发送。
+新工具 `bridge-qq-sticker` 有 3 个 action：`list`、`save`、`send`，图片本体用 `base64://` 发送。
 
 **图片占位符更新**：入站占位符从 `[图片]：<描述>` 改为 `[图片#<短哈希>]：<描述>`，
-模型可以指着一张具体的图交给 `qq_bridge_sticker`。
+模型可以指着一张具体的图交给 `bridge-qq-sticker`。
 图片缓存的文件名改成内容哈希，同一张图不重复落盘。
 
 **图片描述缓存更新**：`describeImage()` 先查表情包登记表，命中且有描述时直接返回登记的描述，不调用多模态模型。

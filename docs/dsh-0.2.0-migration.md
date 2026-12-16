@@ -5,16 +5,16 @@
 
 ## 现象
 
-设置页里“QQ 桥接”这个 tab **出现了**，但卡片正文是本项目自己的兜底文案：
+设置页里“世界桥”这个 tab **出现了**，但卡片正文是本项目自己的兜底文案：
 
-> 这个部署没有为 qq-bridge 提供可写的设置服务（settings 提供者没挂载，或连接处于内存模式）。
+> 这个部署没有为 bridge-to-world 提供可写的设置服务（settings 提供者没挂载，或连接处于内存模式）。
 
 ## 根因：宿主半 `fiberPhase: "failed"`
 
 插件名单（`plugin_manager list_plugins`）里：
 
 ```json
-{"entryId":"include:qq-bridge","moduleName":"dsh-qq-bridge","enabled":true,"fiberPhase":"failed","patchId":"qq-bridge"}
+{"entryId":"include:bridge-to-world","moduleName":"dsh-bridge-to-world","enabled":true,"fiberPhase":"failed","patchId":"bridge-to-world"}
 ```
 
 同批 `dsh-at-file` 也是 `failed`。客户端半照常加载（boot graph 只看包里的 `dsh.client` 声明），
@@ -86,11 +86,11 @@ if (legacy) {
   原先只回落硬编码默认值会**悄悄丢掉用户配置**（昵称、群白名单等）。
 - `settings/updated` 监听加 `legacySettings` 守卫（0.2.0 没有这个事件；那边配置变更由 loader 重新下发）。
 - 回归断言 4 条进 `test-smoke.mjs`：0.2.0 形状的 settings 服务上 `apply()` **不抛错**、且**不再调 register**。
-- 真机验收标准：重启桌面端后 `plugin_manager list_plugins` 里 `include:qq-bridge` 的 `fiberPhase`
+- 真机验收标准：重启桌面端后 `plugin_manager list_plugins` 里 `include:bridge-to-world` 的 `fiberPhase`
   必须是 **`active`**（修前是 `failed`）；插件页应出现自动生成的设置表单。
 - **又一处（消息格式 v4）**：0.2.0 废弃 `source.kind === 'plugin'`（`assertV4MessageSources` 抛
   “requires a producer-owned source kind”，QQ 唤醒轮次整个失败）。注入消息 source 改为按宿主分叉：
-  0.1.5 `{kind:'plugin', plugin}` / 0.2.0 `{kind:'plugin:dsh-qq-bridge'}`（`injectedMessageSource()` 导出可测）。
+  0.1.5 `{kind:'plugin', plugin}` / 0.2.0 `{kind:'plugin:dsh-bridge-to-world'}`（`injectedMessageSource()` 导出可测）。
 
 
 **旁证补充**：同批 `failed` 的 `dsh-at-file` 也调了同一个被删的 API
@@ -116,8 +116,8 @@ if (legacy) {
 
 - [x] **自建设置通道 —— 已实现**（2026-10-01）：照抄皮肤中心 ——
       宿主半可选注入 `webServer`（`ctx.inject(['webServer'], …)`），`ctx.webServer.register()` 挂
-      `/api/qq-bridge/settings`（GET 读 / POST 写，非 loopback 403，只写 schema 白名单）；
-      值存 `$DSH_HOME/qq-bridge-settings.json`（`readSettings()` 优先级 = 设置文件 > composition config）；
+      `/api/bridge-to-world/settings`（GET 读 / POST 写，非 loopback 403，只写 schema 白名单）；
+      值存 `$DSH_HOME/bridge-to-world-settings.json`（`readSettings()` 优先级 = 设置文件 > composition config）；
       浏览器半在拿不到可写域时自动改走它（`createApiScope()`，快照形状与宿主 scope 对齐，卡片没改）。
       离线测试覆盖：GET/POST/403/白名单/非法值/`unset` + 客户端 `via()==='api'`。
 - [ ] **等平台修设置桥**（现在只是“锦上添花”：平台修好后 `bindSettings` 会自动优先用 scope，

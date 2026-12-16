@@ -1,4 +1,4 @@
-# dsh-qq-bridge
+# dsh-bridge-to-world
 
 **English** · Connect one **fixed DSH session** to QQ (OneBot / NapCat) and **keep its context** —
 no new session, no re-priming. A **fail-closed whitelist** gates who may drive it; **@-mentions,
@@ -13,11 +13,11 @@ read or comment on a **QQ Zone** entry — all behind the same whitelist. Since 
 are handed to the model as real images**, not only as text descriptions.
 
 把一个已有的 DSH 会话接到 QQ（OneBot / NapCat 个人号），提供类似 QQ 群友的交互感受。
-从 v0.2.0 起它还会**上网**：读网页、搜索、看 B 站（字幕 / 评论 / 听写 / 抽帧）、看单条抖音、逛 QQ 空间；
+从 v0.2.0 起它还会**上网**：读网页、搜索、看 B 站（字幕 / 评论 / 听写 / 抽帧）、看抖音（登录 / 观看 / 搜索 / 评论 / 互动消息 / 抽帧）、逛 QQ 空间；
 从 v0.3.0 起**画面直接送到模型眼前**（图 + 描述一起给），QQ 里的语音条也会自动转成文字。
 
 ```sh
-dsh plugin --profile web add github:cccjdbvn/dsh-qq-bridge
+dsh plugin --profile web add github:cccjdbvn/dsh-bridge-to-world
 ```
 
 > Created with DSH itself — this is a vibecoding project. / 这是个 vibecoding 项目。本项目由 DSH 写成。
@@ -44,13 +44,16 @@ dsh plugin --profile web add github:cccjdbvn/dsh-qq-bridge
 - **图片可见**：图片先落盘缓存。唤醒时由多模态模型写成文字。文字填回图片原来的位置。
 - **表情包**：群友发的图可以登记成表情包，之后按情绪或哈希再发出去。登记过的图不再调用多模态模型。
   详见[表情包](#表情包)。
-- **有设置卡片**：昵称、白名单、概率、目标会话、出站方式、OneBot 地址、视觉模型等都在
-  `设置 → 插件 → 插件配置` 里修改，保存即生效。
+- **设置界面卡片已移除**（2026-12-14）：`package.json` 去掉了 `dsh.client`，设置界面不再显示「世界桥」卡片；
+  宿主工具、配置文件与 `/api/bridge-to-world/*` 路由照常。恢复：把 `dsh.client` 声明加回 `package.json`，重启 DSH 并刷新页面。
 - **NapCat 自助托管**：插件可以按需下载、校验、解包、写配置、启停 NapCat。
-- **会上网**（v0.2.0）：读网页正文、搜索、看 B 站（字幕 / 评论 / 听写 / 抽帧）、看单条抖音、逛 QQ 空间。
+- **会上网**（v0.2.0）：读网页正文、搜索、看 B 站（字幕 / 评论 / 听写 / 抽帧）、看抖音（登录 / 观看 / 搜索 / 评论 / 互动消息 / 抽帧）、逛 QQ 空间。
 - **画面直达**（v0.3.0）：抽帧和截图作为**原图**附进这一轮（一次最多 6 张），配文字描述兜底；
   QQ 里的语音条自动转写成文字；另带一个音频分析工具（响度 / BPM / 波形频谱）。
   见[内容与社交](#内容与社交)。
+- **能操作电脑**（v0.4.0）：`bridge-computer` 直接往本机发键盘/鼠标——打字、组合键、点击、
+  滚轮、拖拽、截图、列窗口、把窗口置前。底层是 PowerShell 的 `SendInput`，**不依赖任何外部 exe**。
+  每次调用都记进电脑操作台账，`action:"log"` 可查。见[电脑操控](#电脑操控)。
 
 **不做的三件事**：
 
@@ -63,7 +66,7 @@ dsh plugin --profile web add github:cccjdbvn/dsh-qq-bridge
 **正式安装**（从 GitHub）：
 
 ```sh
-dsh plugin --profile web add github:cccjdbvn/dsh-qq-bridge
+dsh plugin --profile web add github:cccjdbvn/dsh-bridge-to-world
 ```
 
 **开发期**（修改本仓库代码时用 link 安装）：
@@ -119,9 +122,9 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 | 调用 | 作用 |
 |---|---|
-| `qq_bridge_listen({ minutes: 5 })` | 开一个窗口（默认 5 分钟，上限 60） |
+| `bridge-qq-listen({ minutes: 5 })` | 开一个窗口（默认 5 分钟，上限 60） |
 | 窗口打开期间 | **同一目的地**（同一个群 / 同一个私聊）的普通消息也唤醒目标会话，不必再 @ |
-| `qq_bridge_listen({ off: true })` | 关掉；到期也会自动失效 |
+| `bridge-qq-listen({ off: true })` | 关掉；到期也会自动失效 |
 
 - 只影响那个目的地，别的群 / 私聊不受影响。
 - 警告：窗口打开时，每条消息都会唤醒，产生实际费用。默认 5 分钟、上限 60 分钟。
@@ -134,7 +137,7 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 ```yaml
 # 在 profile cordis.patch.yml 里按 id 覆盖，或直接在设置界面改
-- id: qq-bridge
+- id: bridge-to-world
   config:
     onebotUrl: 'ws://127.0.0.1:3001'
     accessTokenEnv: 'NAPCAT_ACCESS_TOKEN'
@@ -160,7 +163,7 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 插件可以按需从官方 GitHub Releases 下载、校验、解包、写配置、启停 NapCat，不预先打包 NapCat。
 
-在会话里调用 `qq_bridge_napcat` 工具，按以下顺序执行：
+在会话里调用 `bridge-qq-napcat` 工具，按以下顺序执行：
 
 | 步骤 | 调用 | 说明 |
 |---|---|---|
@@ -192,7 +195,7 @@ QQ 路径与 `NapCatWinBootHook.dll`；此时 QQ 路径取不到会明确报错�
 
 **安全边界**：
 
-- **插件从不自动下载或执行任何内容**。所有动作都由 `qq_bridge_napcat` 的显式调用触发。
+- **插件从不自动下载或执行任何内容**。所有动作都由 `bridge-qq-napcat` 的显式调用触发。
 - 每次下载都按 GitHub Release 自带的 `asset.digest` 做 **sha256 校验**，校验不符时删除文件并报错。
 - ZIP 用**纯 Node 实现**解包，不依赖 7z / Expand-Archive，并拒绝 `..`、绝对路径等 zip-slip 条目。
 - 默认安装位是 `$DSH_HOME/napcat`，不污染项目目录。
@@ -206,7 +209,7 @@ QQ 路径与 `NapCatWinBootHook.dll`；此时 QQ 路径取不到会明确报错�
 | 值 | 行为 | 代价 / 收益 |
 |---|---|---|
 | `'marker'`（默认） | 只有 `[QQ]…[/QQ]` 里的内容会发出 | 零额外调用；没有反馈回路 |
-| `'tool'` | **关闭标记块**，改用 `qq_bridge_send` 工具 | 每轮多一次模型调用，换来反馈（工具结果会告诉模型是否已发出） |
+| `'tool'` | **关闭标记块**，改用 `bridge-qq-send` 工具 | 每轮多一次模型调用，换来反馈（工具结果会告诉模型是否已发出） |
 | `'always'` | 整轮回复都发出（旧行为，技术内容也会进群） | 适合“这个会话本来就是公开的”场景 |
 
 标记块的格式如下，块外的一切都不会进群：
@@ -225,7 +228,7 @@ QQ 路径与 `NapCatWinBootHook.dll`；此时 QQ 路径取不到会明确报错�
 - **来源判据**：优先识别插件注入的那条消息。① 消息 id 等于刚注入的那条；
   ② 正文以 QQ 入站前缀开头（`[QQ · ` / `[QQ 未唤醒期间聊天记录`）。`source` 字段只作兜底：
   真机上出现过 `source` 字段被上游重写，导致 QQ 侧 @ 了却发不出去（哑火）。
-- **工具调用同样经过来源闸门**。不是 QQ 唤醒的那一轮，`qq_bridge_send` 第一次调用只回一句
+- **工具调用同样经过来源闸门**。不是 QQ 唤醒的那一轮，`bridge-qq-send` 第一次调用只回一句
   “确认要发吗”，不发送任何内容；同一轮里再调一次才真正发出。确认状态按轮清零，不跨轮保留。
 - **台账**：标记块发送记 `via: 'marker' | 'always'`，工具发送记 `via: 'tool'`，
   非 QQ 轮的确认发送额外标 `nonQQTurn: true`。据此可以查到每条群消息的发送方式。
@@ -257,7 +260,7 @@ QQ 的“拍一拍”在 OneBot 里走的是 **notice 事件**，不是消息段
 
 **图片会真正传给目标会话**，分 2 步：
 
-1. **收到即落盘缓存**（`$DSH_HOME/qq-bridge-images/`；超过 64MB 或 300 张时按时间淘汰最旧的）。
+1. **收到即落盘缓存**（`$DSH_HOME/bridge-to-world-images/`；超过 64MB 或 300 张时按时间淘汰最旧的）。
    这一步是纯 I/O，不调用模型，因此不影响缓冲“零模型调用”的性质，也不受 QQ 图片 URL 过期影响。
    文件名就是**内容哈希**（`<hash>.<ext>`）：同一张图不重复落盘，命中已有文件时也拿得到哈希。
 2. **唤醒时先用多模态模型看图**，把描述填回图片原来的位置，并带上 6 位短哈希：
@@ -267,7 +270,7 @@ QQ 的“拍一拍”在 OneBot 里走的是 **notice 事件**，不是消息段
 ```
 
 短哈希是这张图在插件里的编号。描述可能不准，而模型需要指着一张具体的图说话，
-所以占位符里带上短哈希 —— 模型把这个短哈希交给 `qq_bridge_sticker` 就能存下或再发出去。
+所以占位符里带上短哈希 —— 模型把这个短哈希交给 `bridge-qq-sticker` 就能存下或再发出去。
 
 第 2 步是必需的：**目标会话的模型通常不支持图片输入**（如 `deepseek-v4-flash` 是纯文本），
 附件会被系统剥成 `image omitted`，只有描述能让模型知道图里的内容。
@@ -284,14 +287,14 @@ QQ 的“拍一拍”在 OneBot 里走的是 **notice 事件**，不是消息段
 
 ### 表情包
 
-群友发的图可以登记成表情包，之后按情绪（mood）或哈希再发出去。登记与发送都由 `qq_bridge_sticker` 工具完成。
+群友发的图可以登记成表情包，之后按情绪（mood）或哈希再发出去。登记与发送都由 `bridge-qq-sticker` 工具完成。
 
 **存储位置**（与 statePath 同目录）：
 
 | 路径 | 内容 |
 |---|---|
-| `<statePath 目录>/qq-bridge-stickers.json` | 登记表 |
-| `<statePath 目录>/qq-bridge-stickers/<hash>.<ext>` | 图片本体 |
+| `<statePath 目录>/bridge-to-world-stickers.json` | 登记表 |
+| `<statePath 目录>/bridge-to-world-stickers/<hash>.<ext>` | 图片本体 |
 
 `hash` 是图片字节 sha256 的**前 16 位十六进制**（小写）；正文占位符里的 6 位短哈希是 `hash` 的前 6 位。
 
@@ -318,7 +321,7 @@ QQ 的“拍一拍”在 OneBot 里走的是 **notice 事件**，不是消息段
 
 - `save` 先在**缓冲区**找源图（那里带着来源信息），再到**图片缓存目录**找。两处都没有时返回错误，
   提示先让群友发一张图。
-- `send` 与 `qq_bridge_send` **共用同一道来源闸门**：不是 QQ 唤醒的那一轮，第一次调用只回一句确认，
+- `send` 与 `bridge-qq-send` **共用同一道来源闸门**：不是 QQ 唤醒的那一轮，第一次调用只回一句确认，
   同一轮里再调一次才真的发。
 - 发送成功记进 outbox（`via: 'tool'`、`action: 'sticker'`、`text: '[表情包#<短哈希>]'`），
   并更新该条的 `sentCount` 与 `lastSentAt`。
@@ -337,8 +340,8 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 
 | 工具 | 作用 |
 |---|---|
-| `qq_bridge_read` | 打开一个具体网页，返回它**实际渲染出来**的标题、简介、正文和链接 |
-| `qq_bridge_search` | 用必应实际搜一次，返回候选链接和一句摘要 |
+| `bridge-web-read` | 打开一个具体网页，返回它**实际渲染出来**的标题、简介、正文和链接 |
+| `bridge-web-search` | 用必应实际搜一次，返回候选链接和一句摘要 |
 
 - 阅读走**有头浏览器**：JS 渲染的页面、已登录的站点都能读到，这是 `web_fetch` 拿不到的部分。
 - 搜索主路是**必应 RSS**：实测 100–210ms、每次 10 条、没有推广位；结果页抓取只在 RSS 不通时兜底
@@ -349,7 +352,7 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 
 ### B 站
 
-`qq_bridge_bilibili`，一个工具 14 个 action：
+`bridge-bilibili`，一个工具 14 个 action：
 
 | action | 说明 |
 |---|---|
@@ -368,17 +371,61 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 
 ### 抖音
 
-`qq_bridge_douyin`，只做**单条链接观看**（可以直接贴整段分享文案）：
+`bridge-douyin` 一个工具，`action` 分派（每个 action 的真实限制都写在这张表里）：
 
-- 读标题、作者、发布时间、评论区，截一张画面；`audio: true` 时从播放器抓 5–60 秒音轨做本地听写。
+| action | 做什么 | 真实限制 |
+|---|---|---|
+| `status` | 查登录态：cookie + 页面双证据 | 只读；没登录时 `ok:false`、`loggedIn:false` |
+| `login` | 出登录二维码并放到桌面、自动打开；出码当刻就把二维码发到主人 QQ 私聊（`douyinLoginQrToQQ` 默认 `true`，显式 `false` 才只留桌面） | 二维码约 2 分钟有效；发送失败不影响出码与等扫码，`qrDelivery` 写明成功/失败/跳过；没配 `ownerIds` 返回 `no-owner`（不发群） |
+| `watch` | 打开一条抖音作品，**自动识别视频 / 图文 / 纯文字**并按类型返回：视频读标题/作者/发布时间/评论/1 张画面；图文读正文 + 作者/时间 + 作品图片（`images`）+ 评论 + 1 张画面；纯文字读正文 + 1 张画面 | 返回体的 `type`（`video`/`image`/`text`/`unknown`）、`typeLabel`、`typeEvidence` 说明判据；**短链（`v.douyin.com/…`）可直接贴**，先跟一次 HTTP 重定向再判类型；评论**最多 12 条文字**，只有 1 帧画面；`audio:true` 只对视频抓 **600 秒**音轨做听写（回报**实际录到**的秒数），图文/纯文字会回 `audioSkipped`；图文图片最多前 20 张（`imageCount`/`imagesTruncated` 如实标），`saveImages:true` 才下载到本机（默认只给 url，单张失败进 `imageErrors`） |
+| `comments` | 评论区：`off` / `page`（只读首屏）/ `all`（滚动加载到 `commentLimit` 或预算耗尽），可 `expandReplies` 展开楼中楼 | 有 `budgetMs` 上限；接口拿不到时走 DOM（`via:'dom'`）：图文 note 评论是 SSR，cid 来自每条评论自己的 `#tooltip_<cid>` 锚点、标 `cidConfidence:'dom-anchor'`；确实 0 条时返回 `ok:true, got:0, stopReason:'empty', empty:true, emptyEvidence`；拿不到 cid 才标 `'none'` |
+| `search` | 站内关键词搜索（读页面自己的响应，不拼签名） | 接口被拦时退回读页面卡片（`via:'dom'`），可能不全 |
+| `author` / `profile` | 读某个用户的主页资料（昵称/抖音号/简介/粉丝/获赞/作品数）**并列出该作者的其他作品**：`user`（主页链接或裸 `sec_uid`，与 `secUid`/`userUrl` 等同）直给，或 `url`/`awemeId` 从一条视频反推作者 | 参数 `limit`（1–60，默认 20）、`scrolls`（0–30，默认 10）、`budgetMs`（5000–120000，默认 45000）、`authorWorks`（默认 `true`，`false` 只读资料、不滚主页）、`withCover`（默认 `false`，只给前 3 条截封面）；返回体**每条路径**（含失败）都带 `covered`/`more`/`partial`/`stopReason`，`more:true` 时**别说「看了全部作品」**；只走 `view` 档：**不占日额度、不落收据**，但受 KILL 与动作锁约束；反推前先校验页面真的停在目标视频上，不是就 `wrong-page`、**不取作者卡** |
+| `notices` | 互动消息：谁评论我 / @我 / 回复我 / 关注 / 点赞 | 只读；**绝不把通知标已读**；只给列表，点进去看评论是 `comments` 的活 |
+| `dm` | 抖音**私信**：`list` 列会话（含未读角标）/ `read` 读指定会话 / `all` 逐个读 | 只读：不发消息、不主动标已读、不落盘、不转发；**点开会话会让平台把那条未读清掉**，所以默认只 `list` |
+| `frames` | 默认前/中/后三帧，画面附进这一轮 | 每帧另带一段文字描述；超时返回已截到的帧（`partial:true`） |
+| `frame` | 主动抽帧：`at` 一个时间点，或 `from`/`to` 一段区间（每秒最多一帧，最多 6 张） | 同 B 站算法 |
+| `like` | 点赞一条视频，`undo:true` 取消点赞 | **直接执行、不追问确认**；先读 `data-e2e-state`/`aria-pressed`，已经是目标态就 `already:true` 不重复点；`urls` 可一次多条（≤`douyinBatchMax`） |
+| `comment` | 发一条评论，`dry:true` 只填进输入框不发送 | 正文 ≤200 字；点一次发送后**回读评论区**，读不到自己的评论就记 `unknown` 且**不重发** |
+| `reply` | 回复某一条评论（必须 `cid` + `parentText`） | 确认不了「回复态」就**不输入不发送**（否则会变成新的顶层评论）；`allowIndex:true` 才允许按序号落点并标 `risky` |
+| `delete-comment` | 删一条评论/回复：`url` + `cid`（要删的那条自己的 cid）必填，可选 `expectText`、`dry` | 只允许「自己发的评论」或「自己作品下别人的评论」；scope 服务端按 uid 算（`own-comment` / `others-comment-on-own-work`），其余 `not-allowed`；不可逆、一次一条；回读确认目标 cid 消失 + 其它评论都在；`commentDelete` 池默认 10/日、30s、幂等键唯一 |
+| `favorite` | 收藏一条视频，`undo:true` 取消收藏 | 与 `like` 同一套「判态 → 点一次 → 回读」；弹收藏夹选择框时用默认收藏夹，不替你挑 |
+| `publish` | 发布作品：`videoPath`（本机绝对路径）+ `title`，可 `desc`/`topics`/`coverPath`/`who`/`declare` | **点下发布不可撤销**；先本地预检（路径/后缀/大小/时长/标题字数），再走日额度 3 条 + 幂等键（同文件同日只发一次）；封面失败退回平台默认；找不到「内容由AI生成」声明入口**就不发** |
+| `ledger` | 查抖音**写闸**的 KILL 状态、额度与最近收据 | 读本地文件，不需要浏览器 |
+
+- 读的是「一屏文字 + 几帧画面 + 一段音轨」级别的信息，**不是完整观看**；返回体的 `coverage` 会写清看了/听了多少秒。
+- **链式用法（`author` → `watch` / `comments`）**：`author` 返回的每条作品都带 `awemeId` 和 `url`
+  （`https://www.douyin.com/video/<awemeId>`），可直接喂 `action:'watch'`（传 `url`）或 `action:'comments'`（传 `awemeId`），
+  **不需要新工具**；「看某个作者的某条作品」= 先 `author` 拿列表，再对那一条 `watch`，两步。
+  `author` 是只读查看（`view` 档），不占写额度、不进写账本，但和写动作**共用同一把动作锁**（同一时刻只跑一个）。
 - 页面自带「章节要点」时单独取成 `chapters`，并**标注是平台 AI 摘要、不是原话**。
-- 截图会**自动转成一段文字描述** —— 目标会话的模型看不了图时，
-  不转的话「我看到了画面」就是句假话（她手上只有一个文件路径）。
-- 搜索不提供：抖音的搜索页对自动化是连续验证码（首页正常），绕过它不值得。
+- **`watch` 会自动认作品类型**（视频 / 图文 / 纯文字）：`type` + `typeLabel` + 一句话 `typeEvidence`
+  （哪个选择器 / 筛到几张图）。短链不用手动展开，`/video/{id}`、`/note/{id}`、`v.douyin.com/…`
+  和整段分享文案都能直接贴；认不出的链接返回 `unsupported-link`，页面跳到别的作品返回 `wrong-page`。
+- 截图/抽帧会**自动转成一段文字描述**，同时把原图附进这一轮。
+- **命中登录墙或验证码就停手**：返回 `reason:'need-login'`（还没登录）或 `need-verify`（要过滑块/验证码），
+  写清下一步该做什么，**不重试、不刷新、不换 profile、也不会把那个故意藏在屏幕外的窗口弹出来**。
+  验证码这一步没法自动化，只能人工处理。
+
+写动作（点赞 / 发评论 / 回复评论 / 删除评论 / 收藏 / 发布作品）**已经开放，而且是直接执行、不设人工确认**（用户要求
+「全部直接发，不用问我」），所以安全靠写闸的四道护栏：
+
+- 状态在 `$DSH_HOME/bridge-to-world-douyin/`：`KILL`（存在即全停）、`ledger.json`（日额度）、`receipts.jsonl`（收据）、`lock`（动作锁）。
+- 额度键都在设置页：`douyinPublishPerDay`（默认 3）、`douyinCommentPerDay`（30，评论+回复**共用一个池**）、
+  `douyinLikePerDay`（0）、`douyinFavPerDay`（0）、`douyinSharePerDay`（10）、`douyinDmPerDay`（10，私信发送）、
+  `douyinFollowPerDay`（30，关注/取关）、`douyinCommentDeletePerDay`（10，删除评论）、`douyinBatchMax`（50，上限 50）；
+  **所有 `*PerDay` 额度都是 0 = 不限（不是禁止）；要停用某个动作请用 KILL 文件。**
+  `douyinDmMinGapSec` / `douyinFollowMinGapSec` / `douyinCommentDeleteMinGapSec` 默认 30 秒。
+  发布另有 `douyinPublishMaxBytes`（4 GiB）、`douyinPublishMaxSec`（900 秒）、`douyinUploadTimeoutSec`（900 秒）。
+  二维码投递另有 `douyinLoginQrToQQ`（默认 `true`）：出码后不等 login 的 110 秒等待，立刻发到 `ownerIds[0]` 的 QQ 私聊；显式 `false` 才跳过 QQ、只保留桌面落盘 + 自动打开。
+- 纪律：**失败不重试**（同一幂等键有 `failed`/`unknown` 收据就直接拒）、超额度直接拒、同一时刻只允许一个写动作、
+  每次写都落一条可回查收据（`action: 'ledger'`）。**KILL 文件存在时不启动浏览器就拒。**
+- 发布额外一条：同一份文件（按 sha256）同一天只发一次；点了发布之后 90 秒没看到成功也不重点，收据记 `unknown`，
+  提示你去 `creator.douyin.com` 的作品管理看一眼。
 
 ### QQ 空间
 
-`qq_bridge_qzone_*` 系列：读动态、读评论（含楼中楼）、评论、回复、读回核对、改签名。
+`bridge-qzone-post_*` 系列：读动态、读评论（含楼中楼）、评论、回复、读回核对、改签名。
 
 - 凭据从 NapCat 的 `get_login_info` / `get_credentials` / `get_cookies` 取，不另存 QQ 密码或 cookie。
 - **必须先真读过**再写：猜 tid / commentId 会被拒绝。
@@ -389,10 +436,10 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 
 | 工具 | 作用 |
 |---|---|
-| `qq_bridge_look` | 看一张本机图片：**原图附进这一轮** + 一段文字描述（先抄图里的字，再说画面） |
-| `qq_bridge_transcribe` | 音视频文件 → 文字（faster-whisper，离线，模型从 hf-mirror 下） |
-| `qq_bridge_audio` | 音频/音乐分析：时长、格式、采样率、声道、码率、响度、BPM、静音比例；可画波形/频谱图，可顺带听写 |
-| `qq_bridge_voice` | 用 Breeze 合成一句话并发成 QQ 语音条；三档语气，可临时换音色/语速 |
+| `bridge-media-look` | 看一张本机图片：**原图附进这一轮** + 一段文字描述（先抄图里的字，再说画面） |
+| `bridge-media-transcribe` | 音视频文件 → 文字（faster-whisper，离线，模型从 hf-mirror 下） |
+| `bridge-media-audio` | 音频/音乐分析：时长、格式、采样率、声道、码率、响度、BPM、静音比例；可画波形/频谱图，可顺带听写 |
+| `bridge-qq-voice` | 用 Breeze 合成一句话并发成 QQ 语音条；三档语气，可临时换音色/语速 |
 
 - **图是直接送过去的**：2026-11-25 实测目标模型能读图，所以抽帧、抖音截图、看图都把原图作为
   image block 附进这一轮（一次最多 6 张）。文字描述保留 —— 模型不支持图片时它是唯一能看的东西。
@@ -400,14 +447,33 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 - 听写和看图都复用同一套：入站图片/语音的视觉链路与本地 whisper，不另起一套。
 - QQ 里的语音条会在唤醒时自动转成文字（`[语音#3秒]：说了什么`），听不清会写明原因。
 
+### 电脑操控
+
+| 工具 | 作用 |
+|---|---|
+| `bridge-computer` | 本机键鼠与屏幕：`windows` 列窗口 / `screenshot` 截图 / `type` 打字 / `key` 组合键 / `click` 点击 / `scroll` 滚轮 / `drag` 拖拽 / `move` 移动鼠标 / `foreground` 置前 / `log` 查台账 |
+
+- **坐标是屏幕物理像素**，不是窗口内坐标：先 `windows` 拿窗口的 x/y/宽高，或 `screenshot` 出图后按图里的像素位置算。
+  脚本启动后第一件事就是把进程切到 Per-Monitor-V2 DPI 感知，125%/150% 缩放下不会和高 DPI 错位。
+- 给 `hwnd`（或 `window` 标题子串）时，会先把那个窗口切到前台、执行完再切回原来的前台；`foreground` 例外，它就是要留在前台。
+- `type` 走 `SendInput` 的 Unicode 通道，中文 / emoji 都能进；`\n` 按回车发。`key` 支持 `ctrl+s`、`alt+f4`、`ctrl+shift+t` 这类组合。
+- 底层是一个一次性 PowerShell 脚本（`tools/dsh-computer.ps1`），**不需要装 cua-driver 之类的原生驱动**。
+- **不加限制但可查**：不设白名单、不拦动作；每次调用都落一条 `kind:"computer"` 台账，
+  `action:"log"` 查最近 30 条，`bridge-status` 的 `recentLog` 里也能看到（同一份 `state.log`）。
+- 典型流程：`windows` 找窗口 → `screenshot` 看界面 → `type` / `click` → `screenshot` 复查。
+
 ## 设置界面与全部设置项
 
-**设置 → 插件 → 插件配置** 里有一张 **QQ 桥接** 卡片（可折叠）。昵称、白名单、唤醒概率、目标会话、
+> **2026-12-14：设置界面卡片已移除**（`package.json` 去掉了 `dsh.client`，`client/client.js` 原地保留）。
+> 恢复：把 `dsh.client: { "inject": ["@deepseek-ai/dsh-client-ui-settings"], "platform": "web" }` 加回 `package.json`，
+> 重启 DSH 并刷新页面。宿主工具、配置读写与 `/api/bridge-to-world/*` 路由不变；下面关于卡片的说明留作恢复后参考。
+
+**设置 → 插件 → 插件配置** 里有一张 **世界桥** 卡片（可折叠）。昵称、白名单、唤醒概率、目标会话、
 出站方式、OneBot 地址、视觉模型等都在这里修改，**保存即生效**（写入 `settings.yaml` 的用户层，不用重启）。
 
 > **DSH 0.2.0 上**：宿主不再给第三方插件可写的设置命名空间（DSH #677 的迁移未完成，生态里所有走这条路的
-> 插件都一样）。本插件因此**自己挂了一条只服务本机的设置接口**：`GET/POST /api/qq-bridge/settings`。
-> 值存 `$DSH_HOME/qq-bridge-settings.json`，优先级为 **设置文件 > composition config**。
+> 插件都一样）。本插件因此**自己挂了一条只服务本机的设置接口**：`GET/POST /api/bridge-to-world/settings`。
+> 值存 `$DSH_HOME/bridge-to-world-settings.json`，优先级为 **设置文件 > composition config**。
 > 卡片照常可以使用；`cordis.patch.yml` 也仍然可以修改（改完重启生效，且会被上面的设置文件覆盖）。
 > 接口只接受本机请求（非 loopback 一律 403），且只写 schema 白名单里的键。
 
@@ -415,15 +481,15 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 
 - **打开 WebUI**：用系统默认浏览器打开 NapCat 的 WebUI。地址由 `<安装目录>/config/webui.json` 里的
   host / port / token 拼成；没读到该文件时按钮禁用，旁边显示“没读到 webui.json”。
-- **启动 NapCat**：与工具 `qq_bridge_napcat` 的 `launch` 是同一个动作。目录里有官方
+- **启动 NapCat**：与工具 `bridge-qq-napcat` 的 `launch` 是同一个动作。目录里有官方
   `launcher-win10.bat` 时优先调用该脚本，脚本会自我提权，**可能弹出 UAC 窗口**。
   NapCat 运行中时，按钮显示“已在运行”并禁用；外部手动启动的 NapCat 也算运行中。
   卡片展开期间每 5 秒轮询一次状态，所以外部启动后按钮会自己变化。
 - **打开文件夹**：用系统文件管理器打开 NapCat 安装目录（Windows 用 `explorer.exe`，macOS 用 `open`，
   Linux 用 `xdg-open`）。
 
-这 3 个按钮走本机接口 `GET /api/qq-bridge/napcat`、`POST /api/qq-bridge/napcat/launch`、
-`POST /api/qq-bridge/napcat/reveal`：非本机请求一律 403，请求进行中按钮禁用，token 只拼进 URL 不写日志。
+这 3 个按钮走本机接口 `GET /api/bridge-to-world/napcat`、`POST /api/bridge-to-world/napcat/launch`、
+`POST /api/bridge-to-world/napcat/reveal`：非本机请求一律 403，请求进行中按钮禁用，token 只拼进 URL 不写日志。
 
 修改**出站方式**会立刻重挂注入给目标会话的用法说明：提示词正文按模式分叉，
 不重挂时模型会按本部署里已经不生效的做法回话。
@@ -456,9 +522,9 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 | `downloadProxy` | `''` | 下载用代理；空 = 读环境变量 |
 | `onebotPort` | `3001` | 写进 NapCat 配置并用来连的 WS 端口 |
 | `qqNumber` | `''` | 快速登录用 QQ 号（需先手动登录过一次） |
-| `webEnabled` | `true` | 网页阅读与搜索总开关；关掉后 `qq_bridge_read` / `qq_bridge_search` 一律拒绝 |
-| `bilibiliEnabled` | `true` | B 站总开关；关掉后 `qq_bridge_bilibili` 一律拒绝 |
-| `qzoneEnabled` | `true` | QQ 空间总开关；关掉后 `qq_bridge_qzone_*` 一律拒绝 |
+| `webEnabled` | `true` | 网页阅读与搜索总开关；关掉后 `bridge-web-read` / `bridge-web-search` 一律拒绝 |
+| `bilibiliEnabled` | `true` | B 站总开关；关掉后 `bridge-bilibili` 一律拒绝 |
+| `qzoneEnabled` | `true` | QQ 空间总开关；关掉后 `bridge-qzone-post_*` 一律拒绝 |
 | `qzoneAllowAllTargets` | `false` | 允许读写任意好友的空间；关着时只允许自己、白名单和主人号 |
 | `qzoneMinGapSec` | `60` | 空间写操作（评论 / 回复 / 签名）的最小间隔 |
 | `qzoneCommentPerHour` | `10` | 空间写操作每小时上限；签名另有每天 1 次的硬限制 |
@@ -468,7 +534,7 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 > 字段旁带 “·已覆盖” 时，该键在设置文件里有本机覆盖。点该字段旁的 “撤销覆盖” 可清掉这一项。
 > 该键随即回落到 composition config 的值，“·已覆盖” 标记消失。
 
-**看不到卡片**（或修改 `client/` 之后看不到变化）时，按顺序确认 4 件事：
+**恢复卡片后看不到卡片**（或修改 `client/` 之后看不到变化）时，按顺序确认 4 件事：
 
 1. `package.json` 里的 `dsh.client` 还在；
 2. **重启过 `dsh web`**。浏览器端的内容是启动时读盘并计算指纹的，修改后必须重启；
@@ -477,7 +543,7 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
    插件配置页的挂载点 `settings.plugin.item` → `settings.plugins.tab`（插件自身是一个 tab）。
    本插件**2 个服务门、2 个 slot 各注册一次**，哪个存在哪个生效，所以 0.1.5-rc.3 与 0.2.0 都能显示卡片。
 
-> 卡片按 settings 命名空间派发，`client/client.js` 里的 key 必须逐字等于 `qq-bridge`。
+> 卡片按 settings 命名空间派发，`client/client.js` 里的 key 必须逐字等于 `bridge-to-world`。
 > 对不上不会报错，只是静默不显示（`test-smoke.mjs` 包含该一致性的断言）。
 
 ## 注入给目标会话的系统提示
@@ -488,7 +554,7 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 |---|---|
 | 入站格式 | 入站消息格式、未唤醒摘要、“[图片#<短哈希>]：<描述>”（就地填回，可能不准）、被戳显示成“[戳一戳]（戳的是我）” |
 | 回复方式 | 按 `replyMode` 分叉：标记块怎么写、该调用哪个工具、非 QQ 轮的 2 步确认 |
-| 表情包 | 用 `qq_bridge_sticker` 的 `list` / `send` 发表情包；用 `save` 收藏群友发的图 |
+| 表情包 | 用 `bridge-qq-sticker` 的 `list` / `send` 发表情包；用 `save` 收藏群友发的图 |
 | 群聊礼仪 | 1–2 句话；默认不超过 40 字；不刷屏；不放路径、代码、日志、提交号；不汇报过程 |
 | 无人值守 | 不碰特权操作，见下一节 |
 | 会话跟随（监听模式） | 何时开窗；默认 5 分钟、上限 60 分钟；只对同一目的地生效；答完主动关 |
@@ -530,25 +596,26 @@ QQ 侧没有人能点击“同意”，因此：
 
 | 工具 | 注册条件 | 作用 |
 |---|---|---|
-| `qq_bridge_status` | `debugTools` | 设置、目标会话是否已加载、连接状态、目的地、缓冲条数、最近日志，以及**最近观测到的 `user/message` 来源**（`recentInboundSources`）。排查“哑火”先看这个工具：`ours: false` = 没有认出那条是插件灌入的 QQ 消息；`ours: true` 但工具仍被拒 = 标记被别的事件清掉了 |
-| `qq_bridge_transport` | `debugTools` | 查看连接状态（含 token 是否解析到），或 `action: 'reconnect'` 强制重连 |
-| `qq_bridge_simulate` | `debugTools` | 模拟一条入站消息走完整策略；`dryRun: true` 只看决策，不注入 |
-| `qq_bridge_send` | 始终 | 出站。`replyMode: 'tool'` 时该工具**就是唯一的出站方式**，因此不能藏在调试开关后面 |
-| `qq_bridge_sticker` | 始终 | 表情包：`list` / `save` / `send`。图片以 base64 出站，与 `qq_bridge_send` 共用来源闸门，见[表情包](#表情包) |
-| `qq_bridge_listen` | 始终 | 会话跟随窗口的开启与关闭。这是产品的使用方式，不是调试工具 |
-| `qq_bridge_napcat` | 始终 | NapCat 自助托管（下载 / 配置 / 启停） |
-| `qq_bridge_read` | `webEnabled` | 打开一个具体网页，返回渲染后的标题 / 简介 / 正文 / 链接 |
-| `qq_bridge_search` | `webEnabled` | 必应 RSS 搜索，返回候选链接与摘要 |
-| `qq_bridge_bilibili` | `bilibiliEnabled` | B 站：登录 / 搜索 / 推荐 / 视频 / 评论 / 字幕 / 草稿 / 听写 / 抽帧 |
-| `qq_bridge_douyin` | 始终 | 抖音：单条链接观看（文案 / 评论 / 截图描述 / 可选音轨听写） |
-| `qq_bridge_qzone` | `qzoneEnabled` | 发说说、改签名 |
-| `qq_bridge_qzone_feed` / `_comments` | `qzoneEnabled` | 读动态流 / 读某条说说下的评论与楼中楼 |
-| `qq_bridge_qzone_comment` / `_reply` / `_verify` | `qzoneEnabled` | 评论 / 回复 / 读回核对（前两者有频率闸门） |
-| `qq_bridge_qzone_sign` | `qzoneEnabled` | 改 QQ 签名（每天一次） |
-| `qq_bridge_look` | 始终 | 任意本地图片 → 原图 + 文字描述 |
-| `qq_bridge_transcribe` | 始终 | 音视频文件 → 文字（本地 whisper） |
-| `qq_bridge_audio` | 始终 | 音频分析：格式/响度/BPM/波形频谱图，可顺带听写 |
-| `qq_bridge_voice` | 始终 | Breeze 合成一句话 → QQ 语音条 |
+| `bridge-status` | `debugTools` | 设置、目标会话是否已加载、连接状态、目的地、缓冲条数、最近日志，以及**最近观测到的 `user/message` 来源**（`recentInboundSources`）。排查“哑火”先看这个工具：`ours: false` = 没有认出那条是插件灌入的 QQ 消息；`ours: true` 但工具仍被拒 = 标记被别的事件清掉了 |
+| `bridge-qq-transport` | `debugTools` | 查看连接状态（含 token 是否解析到），或 `action: 'reconnect'` 强制重连 |
+| `bridge-qq-simulate` | `debugTools` | 模拟一条入站消息走完整策略；`dryRun: true` 只看决策，不注入 |
+| `bridge-qq-send` | 始终 | 出站。`replyMode: 'tool'` 时该工具**就是唯一的出站方式**，因此不能藏在调试开关后面 |
+| `bridge-qq-sticker` | 始终 | 表情包：`list` / `save` / `send`。图片以 base64 出站，与 `bridge-qq-send` 共用来源闸门，见[表情包](#表情包) |
+| `bridge-qq-listen` | 始终 | 会话跟随窗口的开启与关闭。这是产品的使用方式，不是调试工具 |
+| `bridge-qq-napcat` | 始终 | NapCat 自助托管（下载 / 配置 / 启停） |
+| `bridge-web-read` | `webEnabled` | 打开一个具体网页，返回渲染后的标题 / 简介 / 正文 / 链接 |
+| `bridge-web-search` | `webEnabled` | 必应 RSS 搜索，返回候选链接与摘要 |
+| `bridge-bilibili` | `bilibiliEnabled` | B 站：登录 / 搜索 / 推荐 / 视频 / 评论 / 字幕 / 草稿 / 听写 / 抽帧 |
+| `bridge-douyin` | 始终 | 抖音：登录态/二维码、单条观看（文案 / ≤12 条评论 / 1 帧 / 可选 600 秒音轨听写）、评论区按需翻页+楼中楼、站内搜索、互动消息、私信只读、抽帧、点赞/评论/回复/收藏/发布、写闸账本 |
+| `bridge-qzone-post` | `qzoneEnabled` | 发说说、改签名 |
+| `bridge-qzone-feed` / `_comments` | `qzoneEnabled` | 读动态流 / 读某条说说下的评论与楼中楼 |
+| `bridge-qzone-comment` / `_reply` / `_verify` | `qzoneEnabled` | 评论 / 回复 / 读回核对（前两者有频率闸门） |
+| `bridge-qzone-sign` | `qzoneEnabled` | 改 QQ 签名（每天一次） |
+| `bridge-media-look` | 始终 | 任意本地图片 → 原图 + 文字描述 |
+| `bridge-media-transcribe` | 始终 | 音视频文件 → 文字（本地 whisper） |
+| `bridge-media-audio` | 始终 | 音频分析：格式/响度/BPM/波形频谱图，可顺带听写 |
+| `bridge-qq-voice` | 始终 | Breeze 合成一句话 → QQ 语音条 |
+| `bridge-computer` | 始终 | 本机键鼠与屏幕：列窗口 / 截图 / 打字 / 组合键 / 点击 / 滚轮 / 拖拽 / 移动 / 置前 / 查台账 |
 
 `debugTools` 默认 `true`；关闭后只保留上表里不带 `debugTools` 的那些。
 
@@ -566,9 +633,9 @@ QQ 侧没有人能点击“同意”，因此：
 - **测试套件需要 Node >= 22**（用到内置的全局 `WebSocket`）。
 - **上网能力要一台装得下 Edge 的 Windows**：`lib/browser` 用 vendor 里的 playwright-core 驱动**本机 Edge**
   （默认 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`，可用 `EDGE_PATH` 覆盖），
-  独立 profile 在 `$DSH_HOME/qq-bridge-browser`。Edge 127+ 的 cookie 应用绑定加密让“复制用户 profile”
+  独立 profile 在 `$DSH_HOME/bridge-to-world-browser`。Edge 127+ 的 cookie 应用绑定加密让“复制用户 profile”
   不可行，所以 B 站 / 抖音的登录要在这个专用 profile 里各扫一次。
-- **抖音只能看单条链接**：搜索页对自动化是连续验证码（首页正常），不提供搜索。
+- **抖音命中登录墙/验证码就停手**：返回 `need-login` 或 `need-verify` 并说明下一步；不重试、不刷新、不换 profile，也不把屏幕外那个窗口弹出来（滑块只能人工过）。`login` 出的二维码会自动发到 QQ 私聊主人号。
 - **B 站抽帧可能碰到试看/登录限制**：画面左下角出现「登录 免费看高清视频 试看30秒」这类水印时，
   说明当前账号对这个视频没有完整权限；`frames` 会如实返回没截到的部分，不补帧、不猜。
 - **一次最多送 6 张图**：图比文字贵得多，主动抽帧也因此限制在最多 6 帧。要更细就分几次点名，
@@ -599,7 +666,7 @@ node test-stickers.mjs  # 表情包登记表：哈希 / 读写 / 查找 / 原子
 |---|---|
 | **M1** ✅ | 固定会话注入 / 显式 resume / 唤醒策略 / 出站采集 / 调试工具 |
 | **M2** ✅ | OneBot(NapCat) 传输：WS 入站 → `handleInbound()`；出站 → `send_group_msg` / `send_private_msg` |
-| **M3** ✅ | 设置界面：手写 `__ModuleLoader__` bundle 的“QQ 桥接”卡片（不依赖构建步骤） |
+| **M3** ✅ | 设置界面：手写 `__ModuleLoader__` bundle 的“世界桥”卡片（不依赖构建步骤） |
 | **M4** ✅ | 打成 DSH bundle，`dsh plugin add` 安装、重启、实测通过 |
 | **M5** ✅ | NapCat 自助托管（下载 / sha256 校验 / 解包 / 写配置 / 启停） |
 | **M6** ✅ | 真机联调补齐：出站标记闸门、上下文上限、图片缓存 + 多模态描述、会话跟随、用法注入系统提示 |
@@ -609,4 +676,4 @@ node test-stickers.mjs  # 表情包登记表：哈希 / 读写 / 查找 / 原子
 | **M10** ✅ | 内容与社交：QQ 空间读写、B 站（字幕/评论/听写/抽帧）、抖音单条观看、网页阅读与搜索、本地听写与看图 |
 | **M11** ✅ | 声音与画面：抽帧画面作为原图直达模型、默认递送（三帧 + 全片听写）、主动抽帧（每秒最多一帧）、入站语音转写、音频分析 |
 
-完整变更记录见 [`CHANGELOG.md`](./CHANGELOG.md)，发行版见 [Releases](https://github.com/cccjdbvn/dsh-qq-bridge/releases)。
+完整变更记录见 [`CHANGELOG.md`](./CHANGELOG.md)，发行版见 [Releases](https://github.com/cccjdbvn/dsh-bridge-to-world/releases)。

@@ -8,16 +8,16 @@ node_modules/
 HANDOVER.local.md
 
 # Runtime state written by the plugin (buffer / wake log / outbox).
-qq-bridge-state.json
-qq-bridge-state.json.tmp
+bridge-to-world-state.json
+bridge-to-world-state.json.tmp
 
 # Other runtime files the plugin writes next to statePath.
 # Default location is $DSH_HOME, outside this repo.
 # These rules matter when statePath points inside the repo.
-qq-bridge-settings.json
-qq-bridge-stickers.json
-qq-bridge-stickers/
-qq-bridge-images/
+bridge-to-world-settings.json
+bridge-to-world-stickers.json
+bridge-to-world-stickers/
+bridge-to-world-images/
 .env
 
 # Local-only audit reports: they carry machine paths and internal line numbers.

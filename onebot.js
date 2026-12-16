@@ -320,7 +320,7 @@ export function createOneBotTransport(options) {
   function call(action, params = {}) {
     if (!isOpen()) return Promise.reject(new Error('OneBot transport is not connected'))
     echoSeq += 1
-    const echo = `qq-bridge-${echoSeq}`
+    const echo = `bridge-to-world-${echoSeq}`
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(echo)

@@ -204,7 +204,7 @@ function createFakeCtx() {
       name === 'credentials'
         ? {
             resolve: async (ref) =>
-              String(ref) === 'QQ_BRIDGE_TEST_TOKEN' ? { value: 'tok-123', source: 'test' } : undefined,
+              String(ref) === 'BRIDGE_TO_WORLD_TEST_TOKEN' ? { value: 'tok-123', source: 'test' } : undefined,
           }
         : undefined,
   }
@@ -225,7 +225,7 @@ const mock = createMockOneBot()
 const port = await mock.listen()
 
 const { ctx, state } = createFakeCtx()
-const statePath = join(tmpdir(), 'qq-bridge-m2-test.json')
+const statePath = join(tmpdir(), 'bridge-to-world-m2-test.json')
 if (existsSync(statePath)) rmSync(statePath)
 
 apply(ctx, {
@@ -234,7 +234,7 @@ apply(ctx, {
   statePath,
   debugTools: true,
   onebotUrl: `ws://127.0.0.1:${port}`,
-  accessTokenEnv: 'QQ_BRIDGE_TEST_TOKEN',
+  accessTokenEnv: 'BRIDGE_TO_WORLD_TEST_TOKEN',
   selfId: '',
   replyWithQuote: false,
   atOnlyInGroup: false,
@@ -247,10 +247,10 @@ apply(ctx, {
 })
 
 const tool = (n) => state.registered.find((t) => t.name === n)
-const transportTool = tool('qq_bridge_transport')
-const statusTool = tool('qq_bridge_status')
+const transportTool = tool('bridge-qq-transport')
+const statusTool = tool('bridge-status')
 
-check('M2 工具已注册（send / transport）', !!tool('qq_bridge_send') && !!transportTool)
+check('M2 工具已注册（send / transport）', !!tool('bridge-qq-send') && !!transportTool)
 
 // 1) 建连：token 走查询串，建连后自动 get_login_info
 const connected = await waitFor(async () => JSON.parse(await transportTool.execute({})).transport.state === 'open')
@@ -388,7 +388,7 @@ check('session/event 监听已注册', typeof onSessionEvent === 'function')
 const asQQTurn = () => {
   onSessionEvent(
     { id: 'session-target' },
-    { type: 'user/message', seq: 0, time: Date.now(), data: { source: { kind: 'plugin', plugin: 'qq-bridge' } } },
+    { type: 'user/message', seq: 0, time: Date.now(), data: { source: { kind: 'plugin', plugin: 'bridge-to-world' } } },
   )
   onSessionEvent({ id: 'session-target' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 0 } })
 }

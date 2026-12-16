@@ -1,4 +1,4 @@
-// qq-bridge 冒烟测试：用一个假 ctx 直接调 apply()，验证
+// bridge-to-world 冒烟测试：用一个假 ctx 直接调 apply()，验证
 //  (1) apply 不抛错、注册了 2 个调试工具；
 //  (2) 唤醒策略三条分支（白名单外丢弃 / 昵称必唤醒 / 其余按概率）；
 // 运行：node test-smoke.mjs
@@ -12,16 +12,16 @@ import { hashOfBuffer, loadStickers, saveStickers, shortHash, upsertSticker } fr
 
 // 状态文件必须每次从零开始：这个会话的 $env:TEMP 是固定的，
 // 不删的话上一次运行留下的 buffer/log 会串进这一次（测出过“只灌 1 条却显示 9 条”）。
-const statePath = process.env.TEMP + '/qq-bridge-smoke.json'
+const statePath = process.env.TEMP + '/bridge-to-world-smoke.json'
 if (existsSync(statePath)) rmSync(statePath, { force: true })
 
 // ── 表情包 / 描述缓存用的夹具（必须在 apply 之前写好）─────────────────────────
 // 登记表的路径与宿主半一致：statePath 所在目录。
-const stickersJson = join(dirname(statePath), 'qq-bridge-stickers.json')
+const stickersJson = join(dirname(statePath), 'bridge-to-world-stickers.json')
 // 一张真 PNG（只要前 4 个字节对，sniffImageMediaType 就认）。
 const CACHED_PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
 const CACHED_HASH = hashOfBuffer(CACHED_PNG)
-const cachedImagePath = join(tmpdir(), `qq-bridge-smoke-image-${CACHED_HASH}.png`)
+const cachedImagePath = join(tmpdir(), `bridge-to-world-smoke-image-${CACHED_HASH}.png`)
 writeFileSync(cachedImagePath, CACHED_PNG)
 {
   const store = loadStickers(stickersJson)
@@ -29,7 +29,7 @@ writeFileSync(cachedImagePath, CACHED_PNG)
     hash: CACHED_HASH,
     mood: '无语',
     description: '一只无语的猫',
-    file: `qq-bridge-stickers/${CACHED_HASH}.png`,
+    file: `bridge-to-world-stickers/${CACHED_HASH}.png`,
     ext: 'png',
     source: 'group:12345678',
     addedAt: 1,
@@ -122,7 +122,7 @@ const config = {
   // ⚠️ 必须显式指向一个**不存在**的目录：否则测试结果会依赖本机
   // $DSH_HOME/napcat 的真实状态（那里装过 NapCat 的话，“未安装时 launch 报错”
   // 这条断言就会走到下一个分支而失败）。
-  napcatInstallDir: process.env.TEMP + '/qq-bridge-smoke-napcat-absent',
+  napcatInstallDir: process.env.TEMP + '/bridge-to-world-smoke-napcat-absent',
   nicknames: ['244', '小助手'],
   wakeProbability: 0.05,
   whitelist: ['test-user'],
@@ -143,11 +143,11 @@ const mainSessionHandler = handlers['session/event']
 // legacy（0.1.5 形态）宿主上**不该**挂设置接口：老模型读 settings 命名空间、不读设置文件，
 // 挂上去只会是“改了不生效”的死接口。⚠️ 这条必须在**其它假 ctx 跑 apply 之前**断言 ——
 // 后面那些 `{...ctx}` 会继承主 ctx 的 webServer，往同一个数组里塞路由（第一版就被污染了）。
-check('legacy 宿主上不挂设置路由', !capturedRoutes.some((r) => r.path === '/api/qq-bridge/settings'))
+check('legacy 宿主上不挂设置路由', !capturedRoutes.some((r) => r.path === '/api/bridge-to-world/settings'))
 // 三个操作按钮**不**受 legacy 门控：它们只管启动与打开，跟“设置值存在哪”无关，两代宿主都要挂。
 check(
   'legacy 宿主上也挂 napcat 操作路由（打开 WebUI / 启动 / 打开文件夹）',
-  ['/api/qq-bridge/napcat', '/api/qq-bridge/napcat/launch', '/api/qq-bridge/napcat/reveal'].every((p) =>
+  ['/api/bridge-to-world/napcat', '/api/bridge-to-world/napcat/launch', '/api/bridge-to-world/napcat/reveal'].every((p) =>
     capturedRoutes.some((r) => r.path === p && r.kind === 'exact' && typeof r.handler === 'function'),
   ),
   JSON.stringify(capturedRoutes.map((r) => r.path)),
@@ -155,14 +155,14 @@ check(
 console.log('registered tools:', registered.map((t) => t.name).join(', '))
 check('apply 未抛错且注册了 7 个工具', registered.length === 7)
 
-const sim = registered.find((t) => t.name === 'qq_bridge_simulate')
-const status = registered.find((t) => t.name === 'qq_bridge_status')
-check('qq_bridge_simulate 存在', !!sim)
-check('qq_bridge_status 存在', !!status)
-check('qq_bridge_send 存在（M2）', !!registered.find((t) => t.name === 'qq_bridge_send'))
-check('qq_bridge_transport 存在（M2）', !!registered.find((t) => t.name === 'qq_bridge_transport'))
-check('qq_bridge_napcat 存在（M5）', !!registered.find((t) => t.name === 'qq_bridge_napcat'))
-check('qq_bridge_sticker 存在（表情包）', !!registered.find((t) => t.name === 'qq_bridge_sticker'))
+const sim = registered.find((t) => t.name === 'bridge-qq-simulate')
+const status = registered.find((t) => t.name === 'bridge-status')
+check('bridge-qq-simulate 存在', !!sim)
+check('bridge-status 存在', !!status)
+check('bridge-qq-send 存在（M2）', !!registered.find((t) => t.name === 'bridge-qq-send'))
+check('bridge-qq-transport 存在（M2）', !!registered.find((t) => t.name === 'bridge-qq-transport'))
+check('bridge-qq-napcat 存在（M5）', !!registered.find((t) => t.name === 'bridge-qq-napcat'))
+check('bridge-qq-sticker 存在（表情包）', !!registered.find((t) => t.name === 'bridge-qq-sticker'))
 
 // ★ 描述缓存命中：登记过的图**不调用多模态**，登记里的 description 直接进正文。
 //   （用户要求：缓存命中就不调多模态 —— 反复出现的图只描述一次。）
@@ -209,7 +209,7 @@ check('qq_bridge_sticker 存在（表情包）', !!registered.find((t) => t.name
 // status 能跑通
 if (status) {
   const s = await status.execute({})
-  check('qq_bridge_status 可执行', typeof s === 'string' && s.includes('recentLog'), s.slice(0, 80).replace(/\s+/g, ' '))
+  check('bridge-status 可执行', typeof s === 'string' && s.includes('recentLog'), s.slice(0, 80).replace(/\s+/g, ' '))
 }
 
 // 策略分支（dryRun 只看决策，不触碰 agent）
@@ -245,9 +245,9 @@ if (sim) {
 
 // M5：NapCat 托管工具——status 必须能跑通（假 ctx 没有 subprocess，应优雅报告不可用）
 {
-  const nap = registered.find((t) => t.name === 'qq_bridge_napcat')
+  const nap = registered.find((t) => t.name === 'bridge-qq-napcat')
   const out = JSON.parse(await nap.execute({ action: 'status' }))
-  check('qq_bridge_napcat status 可执行', typeof out.installDir === 'string' && 'installed' in out, JSON.stringify(out.installDir))
+  check('bridge-qq-napcat status 可执行', typeof out.installDir === 'string' && 'installed' in out, JSON.stringify(out.installDir))
   check('无 subprocess 时如实报告', out.subprocessAvailable === false)
   const bad = JSON.parse(await nap.execute({ action: 'nonsense' }))
   check('未知 action 返回错误而非抛异常', typeof bad.error === 'string', bad.error)
@@ -319,8 +319,8 @@ if (sim) {
 
 // 会话跟随（listening window）：一次性 @ 之后，线性聊天不再需要反复 @
 {
-  const listen = registered.find((t) => t.name === 'qq_bridge_listen')
-  check('qq_bridge_listen 工具存在', !!listen)
+  const listen = registered.find((t) => t.name === 'bridge-qq-listen')
+  check('bridge-qq-listen 工具存在', !!listen)
 
   // 开窗前：普通消息走抽样（概率已被前面压成 0）→ record
   const before = JSON.parse(await sim.execute({ text: '没有昵称的一句', userId: 'test-user', dryRun: true }))
@@ -389,7 +389,7 @@ const qqSockets = []
   // 主 config 没有给 onebotUrl。传输要真有地址才建连，所以这里补一个。
   resolvedSettings.onebotUrl = 'ws://127.0.0.1:3001/'
   // reconnectNow() 是主 ctx 里唯一能启动传输的口子（start() 挂在空 effect 上）。
-  await registered.find((t) => t.name === 'qq_bridge_transport').execute({ action: 'reconnect' })
+  await registered.find((t) => t.name === 'bridge-qq-transport').execute({ action: 'reconnect' })
   // 等 onopen 与 get_login_info 走完。这之后 transport.isOpen() 才是 true。
   await new Promise((r) => setTimeout(r, 20))
   check('主 ctx：传输真的连上了（transport.state 为 open）', JSON.parse(await status.execute({})).transport.state === 'open')
@@ -451,7 +451,7 @@ function sawSentText(s) {
   )
 
   // B) QQ 注入的那一轮：正常出站
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   start()
   reply('这段只给 DSH 看\n[QQ]群里看到这句[/QQ]')
   await endA()
@@ -459,7 +459,7 @@ function sawSentText(s) {
   check('QQ 触发的轮次：正常出站且只取块内', lastSentText() === '群里看到这句', JSON.stringify(sentTexts()))
 
   // C) 工具结果也是 user/message，不能把“这轮来自 QQ”冲掉
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   start()
   fire('user/message', { source: { kind: 'tool' } })
   reply('[QQ]工具跑完后的回复[/QQ]')
@@ -480,7 +480,7 @@ function sawSentText(s) {
 
   // G) **口子①回归**（复查时发现的）：QQ 那一轮还在跑，中途 DSH 里又来了一句
   //    → 那一轮仍然是 QQ 轮，工具/标记块该发就发（单一标时代这里会哑火）。
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   start()
   fire('user/message', { source: { kind: 'user' } }) // 中途插进来的 DSH 消息
   reply('[QQ]这一轮仍然是 QQ 轮，必须发出去[/QQ]')
@@ -491,7 +491,7 @@ function sawSentText(s) {
   //    → 这一轮不是 QQ 轮，一个字都不许发；但**下一条**消息起的那轮才是 QQ 轮。
   fire('user/message', { source: { kind: 'user' } })
   start()
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   reply('[QQ]DSH 那一轮不许发[/QQ]')
   await endA()
   check(
@@ -514,7 +514,7 @@ function sawSentText(s) {
   //    （`@deepseek-ai/dsh-system-prompt` 发的 “Current runtime context…”，它同样走
   //    user/message + plugin 来源）。它**不是一轮的触发器**，绝不能把 pending 打掉 ——
   //    真机上就是它让 turn/start 快照到 false，于是工具拒绝（用户当场看到“哑火”）。
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   fire('user/message', {
     source: { kind: 'plugin', plugin: '@deepseek-ai/dsh-system-prompt' },
     message: { id: 'ctx-1', content: [{ type: 'text', text: 'Current runtime context. This snapshot supersedes…' }] },
@@ -543,7 +543,7 @@ function sawSentText(s) {
     source: { kind: 'user' },
     message: {
       id: 'm-qq-1',
-      content: [{ type: 'text', text: '[QQ · 某群] 某人：在吗\n（回 QQ：用 qq_bridge_send 工具）' }],
+      content: [{ type: 'text', text: '[QQ · 某群] 某人：在吗\n（回 QQ：用 bridge-qq-send 工具）' }],
     },
   })
   start()
@@ -605,14 +605,14 @@ function sawSentText(s) {
   )
   check(
     '用法说明：监听模式用法（开窗 / 上限 / 关窗 / 别无脑常开）',
-    p.includes('qq_bridge_listen') && p.includes('off: true') && p.includes('60 分钟') && p.includes('别无脑常开'),
+    p.includes('bridge-qq-listen') && p.includes('off: true') && p.includes('60 分钟') && p.includes('别无脑常开'),
   )
   check(
     '用法说明：超长阈值跟着 replyMaxChars 走，且写明不会发出',
     p.includes('1200 字') && p.includes('不会发出') && p.includes('缩短后重发'),
     p.slice(0, 80),
   )
-  check('用法说明：明确「回群只用标记块，别拿 send 工具当回复通道」', p.includes('qq_bridge_send') && p.includes('别拿它当回复通道'))
+  check('用法说明：明确「回群只用标记块，别拿 send 工具当回复通道」', p.includes('bridge-qq-send') && p.includes('别拿它当回复通道'))
   check('用法说明：说明被戳会显示成「[戳一戳]（戳的是我）」', p.includes('[戳一戳]') && p.includes('戳的是我'))
   check('用法说明：发了表情包不要解释（人自己看得懂）', p.includes('不要解释') && p.includes('表情包'))
   // 表情包是产品玩法：提示词必须教模型怎么用（否则工具存在但永远没人调）
@@ -622,8 +622,8 @@ function sawSentText(s) {
     p.slice(0, 0),
   )
   check(
-    '用法说明：教用 qq_bridge_sticker（list / send / save）',
-    p.includes('qq_bridge_sticker') && p.includes('`list`') && p.includes('`send`') && p.includes('`save`'),
+    '用法说明：教用 bridge-qq-sticker（list / send / save）',
+    p.includes('bridge-qq-sticker') && p.includes('`list`') && p.includes('`send`') && p.includes('`save`'),
   )
   check('用法说明：登记过的图不再花多模态调用', p.includes('命中登记表') && p.includes('多模态调用'))
 }
@@ -653,11 +653,11 @@ function sawSentText(s) {
   const lastText = (a) => String(a[a.length - 1]?.text ?? '')
   const sawText = (a, s) => a.some((o) => String(o.text ?? '').includes(s))
   const start = () => fire('turn/start', { turn: 1 })
-  const sendTool = registered.find((t) => t.name === 'qq_bridge_send')
+  const sendTool = registered.find((t) => t.name === 'bridge-qq-send')
 
   // 切到 tool 模式：标记块这条路被关掉
   resolvedSettings.replyMode = 'tool'
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   start()
   fire('assistant/message', { message: { content: [{ type: 'text', text: '[QQ]tool 模式下标记块应该无效[/QQ]' }] } })
   fire('turn/end', { reason: { kind: 'completed' } })
@@ -697,7 +697,7 @@ function sawSentText(s) {
   fire('turn/end', { reason: { kind: 'completed' } })
 
   // 工具在 QQ 轮里走通，并记 outbox（via: tool）
-  fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+  fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
   start()
   const sent = JSON.parse(await sendTool.execute({ text: '工具发出去的话' }))
   const ob = await outbox()
@@ -722,9 +722,9 @@ function sawSentText(s) {
   let settingsHandlerOk = true
   try {
     resolvedSettings.replyMode = 'tool'
-    handlers['settings/updated']?.('qq-bridge')
+    handlers['settings/updated']?.('bridge-to-world')
     resolvedSettings.replyMode = 'marker'
-    handlers['settings/updated']?.('qq-bridge')
+    handlers['settings/updated']?.('bridge-to-world')
   } catch (e) {
     settingsHandlerOk = false
     console.log('  settings/updated 抛错：', String(e?.message ?? e))
@@ -740,7 +740,7 @@ function sawSentText(s) {
   const outbox = async () => JSON.parse(await status.execute({})).recentOutbox
   const lastText = (a) => String(a[a.length - 1]?.text ?? '')
   const gate = async () => JSON.parse(await status.execute({})).gate
-  const sendTool = registered.find((t) => t.name === 'qq_bridge_send')
+  const sendTool = registered.find((t) => t.name === 'bridge-qq-send')
 
   fire('turn/end', { reason: { kind: 'completed' } }) // 清掉前一块可能残留的轮
   resolvedSettings.replyMode = 'tool'
@@ -955,7 +955,7 @@ function sawSentText(s) {
     check('投递失败：残留归属没让非 QQ 轮误发', !sawSentText('不该发出去的残留归属'), JSON.stringify(sentTexts()))
 
     // ⑤ 失败之后按正常时序走一轮 QQ 轮，必须真的发得出去。
-    fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+    fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
     fire('turn/start', { turn: 1 })
     fire('assistant/message', { message: { content: [{ type: 'text', text: '[QQ]失败之后这一轮照发[/QQ]' }] } })
     fire('turn/end', { reason: { kind: 'completed' } })
@@ -977,7 +977,7 @@ function sawSentText(s) {
 // M3：settings Schema 直接生成设置界面上的表单 —— 每个键都必须有说明，否则界面里只剩裸键名
 {
   const reg = registeredSettings[0]
-  check('注册了 settings 命名空间 qq-bridge', registeredSettings.length === 1 && reg?.ns === 'qq-bridge', String(reg?.ns))
+  check('注册了 settings 命名空间 bridge-to-world', registeredSettings.length === 1 && reg?.ns === 'bridge-to-world', String(reg?.ns))
   const dict = reg?.schema?.dict ?? {}
   const keys = Object.keys(dict)
   check('settings 键数量符合预期（23）', keys.length === 23, `实际 ${keys.length}`)
@@ -1028,7 +1028,8 @@ function sawSentText(s) {
 // M3：浏览器半 —— 设置页 → 插件 → 插件配置 里的那张卡片
 {
   const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8'))
-  check('package.json 声明了 dsh.client（platform: web）', pkg?.dsh?.client?.platform === 'web', JSON.stringify(pkg?.dsh?.client))
+  check('package.json 不再声明 dsh.client（设置界面卡片已移除）', pkg?.dsh?.client === undefined, JSON.stringify(pkg?.dsh?.client))
+  check('dsh.bundle 仍在（宿主半经 cordis.patch.yml 照常加载）', pkg?.dsh?.bundle?.patch === './cordis.patch.yml', JSON.stringify(pkg?.dsh?.bundle))
   check('声明了 ./client 导出', pkg?.exports?.['./client'] === './client/client.js', String(pkg?.exports?.['./client']))
 
   const clientPath = fileURLToPath(new URL('./client/client.js', import.meta.url))
@@ -1126,9 +1127,9 @@ function sawSentText(s) {
     check('卡片渲染函数可调用', cards.every((c) => typeof c.cell === 'function' && Boolean(c.cell())))
 
     // ★ 第三个变化轴（2026-10-01 桌面端真机）：**可写设置域的 key 也换了**。
-    //   0.1.5 用 settings 命名空间 `qq-bridge`；0.2.0 用 profile entry id `include:qq-bridge`
+    //   0.1.5 用 settings 命名空间 `bridge-to-world`；0.2.0 用 profile entry id `include:bridge-to-world`
     //   （宿主 Config 投影出来的是后者）。只绑前者 → 0.2.0 上永远 unavailable，
-    //   用户看到“这个部署没有为 qq-bridge 提供可写的设置服务”。
+    //   用户看到“这个部署没有为 bridge-to-world 提供可写的设置服务”。
     {
       const bindSettings = mod.__test?.bindSettings
       check('bindSettings 已导出（便于测两代 key）', typeof bindSettings === 'function')
@@ -1143,15 +1144,15 @@ function sawSentText(s) {
             set: async () => {},
           }),
         })
-        const legacy = bindSettings(serviceReadyFor('qq-bridge'))
+        const legacy = bindSettings(serviceReadyFor('bridge-to-world'))
         check(
-          '老宿主：绑 qq-bridge 拿到 ready',
+          '老宿主：绑 bridge-to-world 拿到 ready',
           legacy.getSnapshot().status === 'ready',
           JSON.stringify(legacy.namespaces),
         )
-        const modern = bindSettings(serviceReadyFor('include:qq-bridge'))
+        const modern = bindSettings(serviceReadyFor('include:bridge-to-world'))
         check(
-          '0.2.0：自动改用 include:qq-bridge（entry id）',
+          '0.2.0：自动改用 include:bridge-to-world（entry id）',
           modern.getSnapshot().status === 'ready',
           JSON.stringify(modern.namespaces),
         )
@@ -1159,7 +1160,7 @@ function sawSentText(s) {
         check('两代都拿不到时不炸、如实报 unavailable', none.getSnapshot().status === 'unavailable')
         check(
           '诊断信息列出试过的 key 与各自状态（真机排障用）',
-          typeof none.detail === 'function' && none.detail().includes('qq-bridge=unavailable'),
+          typeof none.detail === 'function' && none.detail().includes('bridge-to-world=unavailable'),
           typeof none.detail === 'function' ? none.detail() : 'no detail',
         )
 
@@ -1193,8 +1194,8 @@ function sawSentText(s) {
           check('via() 报 api', apiScope.via() === 'api')
           await apiScope.set('nicknames', ['y'])
           check(
-            'set 走 POST 到 /api/qq-bridge/settings',
-            calls.some((c) => c.method === 'POST' && c.url.includes('/api/qq-bridge/settings')),
+            'set 走 POST 到 /api/bridge-to-world/settings',
+            calls.some((c) => c.method === 'POST' && c.url.includes('/api/bridge-to-world/settings')),
             JSON.stringify(calls),
           )
           // M1：卡片的“撤销覆盖”必须真的把 unset 发给设置接口。
@@ -1203,7 +1204,7 @@ function sawSentText(s) {
           check(
             'M1：卡片侧的 unset 发 { unset: ["nicknames"] } 到设置接口',
             unsetCall?.method === 'POST' &&
-              unsetCall.url.includes('/api/qq-bridge/settings') &&
+              unsetCall.url.includes('/api/bridge-to-world/settings') &&
               String(unsetCall.body) === JSON.stringify({ unset: ['nicknames'] }),
             JSON.stringify(unsetCall),
           )
@@ -1293,7 +1294,7 @@ function sawSentText(s) {
 
   // status 要能回答“浏览器半到底装上没有”—— 界面里不显示时全靠这一条排障
   const st = JSON.parse(await status.execute({}))
-  check('qq_bridge_status 报告浏览器半状态', st.clientHalf && typeof st.clientHalf === 'object', JSON.stringify(st.clientHalf))
+  check('bridge-status 报告浏览器半状态', st.clientHalf && typeof st.clientHalf === 'object', JSON.stringify(st.clientHalf))
 }
 
 // 商城详情页截图：仓库根目录的 screenshots.json（路径相对于它自己，1–8 张）
@@ -1379,7 +1380,7 @@ function sawSentText(s) {
   check('0.1.5 注入 source 用老的 plugin 包装', injectedMessageSource(true).kind === 'plugin')
   check(
     '0.2.0 注入 source 用 producer-owned（plugin:包名）',
-    injectedMessageSource(false).kind === 'plugin:dsh-qq-bridge',
+    injectedMessageSource(false).kind === 'plugin:dsh-bridge-to-world',
     JSON.stringify(injectedMessageSource(false)),
   )
   check('0.2.0 的 source.kind 不是已废弃的 plugin', injectedMessageSource(false).kind !== 'plugin')
@@ -1416,8 +1417,8 @@ function sawSentText(s) {
   apiCtx.inject = (_deps, cb) => cb(apiCtx)
   apply(apiCtx, config)
 
-  const route = apiRoutes.find((r) => r.path === '/api/qq-bridge/settings')
-  check('非 legacy 宿主：挂上 /api/qq-bridge/settings（exact）', route?.kind === 'exact' && typeof route.handler === 'function')
+  const route = apiRoutes.find((r) => r.path === '/api/bridge-to-world/settings')
+  check('非 legacy 宿主：挂上 /api/bridge-to-world/settings（exact）', route?.kind === 'exact' && typeof route.handler === 'function')
 
   const makeRes = () => {
     const out = { status: 0, body: '' }
@@ -1430,7 +1431,7 @@ function sawSentText(s) {
     const raw = body === undefined ? null : JSON.stringify(body)
     return {
       method,
-      url: '/api/qq-bridge/settings',
+      url: '/api/bridge-to-world/settings',
       socket: { remoteAddress: addr },
       headers: {
         ...(ct ? { 'content-type': ct } : {}),
@@ -1519,7 +1520,7 @@ function sawSentText(s) {
     // ── S1：本机接口的准入判定（对端地址 + 来源 + POST 的 content-type）────────
     // 威胁模型：用户浏览器里的任意网页都能用无预检的 fetch 打到 127.0.0.1；
     // 响应读不到，但改设置 / 启动 NapCat 这类副作用照发生。
-    const settingsFilePath = join(dirname(statePath), 'qq-bridge-settings.json')
+    const settingsFilePath = join(dirname(statePath), 'bridge-to-world-settings.json')
     const fileValues = () => {
       try {
         return JSON.parse(readFileSync(settingsFilePath, 'utf8')).values ?? {}
@@ -1604,7 +1605,7 @@ function sawSentText(s) {
       await route.handler(
         {
           method: 'POST',
-          url: '/api/qq-bridge/settings',
+          url: '/api/bridge-to-world/settings',
           socket: { remoteAddress: '127.0.0.1' },
           headers: {},
           async *[Symbol.asyncIterator]() {},
@@ -1621,7 +1622,7 @@ function sawSentText(s) {
       await route.handler(
         {
           method: 'POST',
-          url: '/api/qq-bridge/settings',
+          url: '/api/bridge-to-world/settings',
           socket: { remoteAddress: '127.0.0.1' },
           headers: { 'transfer-encoding': 'chunked' },
           async *[Symbol.asyncIterator]() {},
@@ -1640,7 +1641,7 @@ function sawSentText(s) {
       await route.handler(
         {
           method: 'POST',
-          url: '/api/qq-bridge/settings',
+          url: '/api/bridge-to-world/settings',
           socket: { remoteAddress: '127.0.0.1' },
           headers: { origin: 'https://evil.example' },
           async *[Symbol.asyncIterator]() {},
@@ -1674,7 +1675,7 @@ function sawSentText(s) {
       await route.handler(
         {
           method: 'POST',
-          url: '/api/qq-bridge/settings',
+          url: '/api/bridge-to-world/settings',
           socket: { remoteAddress: '127.0.0.1' },
           headers: { 'content-type': 'application/json' },
           async *[Symbol.asyncIterator]() {
@@ -1714,7 +1715,7 @@ function sawSentText(s) {
 
 // M6：卡片上的三个操作按钮 —— 宿主接口。造一份真的 webui.json，直接调路由处理函数。
 {
-  const installDir = mkdtempSync(join(tmpdir(), 'qq-bridge-webui-'))
+  const installDir = mkdtempSync(join(tmpdir(), 'bridge-to-world-webui-'))
   mkdirSync(join(installDir, 'config'), { recursive: true })
   writeFileSync(
     join(installDir, 'config', 'webui.json'),
@@ -1733,7 +1734,7 @@ function sawSentText(s) {
   // statePath 单独一个：设置文件也跟着落在另一个路径，napcatInstallDir 必定从 config 回落。
   apply(napcatCtx, {
     ...config,
-    statePath: process.env.TEMP + '/qq-bridge-smoke-buttons.json',
+    statePath: process.env.TEMP + '/bridge-to-world-smoke-buttons.json',
     napcatInstallDir: installDir,
   })
 
@@ -1766,9 +1767,9 @@ function sawSentText(s) {
     }
   }
 
-  const napcatGet = handlerFor('/api/qq-bridge/napcat')
+  const napcatGet = handlerFor('/api/bridge-to-world/napcat')
   const res1 = makeRes()
-  await napcatGet(req('GET', { url: '/api/qq-bridge/napcat' }), res1)
+  await napcatGet(req('GET', { url: '/api/bridge-to-world/napcat' }), res1)
   const got = JSON.parse(res1.out.body)
   check(
     'GET /napcat：读到 webui.json，URL 带 token，端口与 hasToken 都对',
@@ -1797,34 +1798,34 @@ function sawSentText(s) {
   )
 
   const res2 = makeRes()
-  await napcatGet(req('GET', { addr: '10.0.0.9', url: '/api/qq-bridge/napcat' }), res2)
+  await napcatGet(req('GET', { addr: '10.0.0.9', url: '/api/bridge-to-world/napcat' }), res2)
   check('GET /napcat：非本机请求 403', res2.out.status === 403, String(res2.out.status))
 
-  const napcatLaunchRoute = handlerFor('/api/qq-bridge/napcat/launch')
+  const napcatLaunchRoute = handlerFor('/api/bridge-to-world/napcat/launch')
   const res3 = makeRes()
-  await napcatLaunchRoute(req('POST', { addr: '10.0.0.9', url: '/api/qq-bridge/napcat/launch' }), res3)
+  await napcatLaunchRoute(req('POST', { addr: '10.0.0.9', url: '/api/bridge-to-world/napcat/launch' }), res3)
   check('POST /napcat/launch：非本机请求 403', res3.out.status === 403, String(res3.out.status))
 
   // ── S1：三个 NapCat 路由走同一道准入闸门 ─────────────────────────────────
   // 这组接口能启动进程、打开文件管理器 —— 站外页面一律挡住，且**不能走到动作**。
   const resEvilOrigin = makeRes()
   await napcatLaunchRoute(
-    req('POST', { url: '/api/qq-bridge/napcat/launch', headers: { origin: 'https://evil.example' } }),
+    req('POST', { url: '/api/bridge-to-world/napcat/launch', headers: { origin: 'https://evil.example' } }),
     resEvilOrigin,
   )
   check('S1：POST /napcat/launch 带站外 Origin → 403', resEvilOrigin.out.status === 403, `${resEvilOrigin.out.status} ${errOf(resEvilOrigin)}`)
   check('S1：POST /napcat/launch 的拒绝文案是中文', /[\u4e00-\u9fa5]/.test(errOf(resEvilOrigin)), errOf(resEvilOrigin))
 
   const resNapcatGet = makeRes()
-  await napcatGet(req('GET', { url: '/api/qq-bridge/napcat', headers: { origin: 'https://evil.example' } }), resNapcatGet)
+  await napcatGet(req('GET', { url: '/api/bridge-to-world/napcat', headers: { origin: 'https://evil.example' } }), resNapcatGet)
   check('S1：GET /napcat 带站外 Origin → 403', resNapcatGet.out.status === 403, `${resNapcatGet.out.status} ${errOf(resNapcatGet)}`)
 
   // /reveal 的**通过**路径会真的调 explorer / open —— 这里只测拒绝路径，
   // 否则测试机上的文件管理器会被弹出来。
-  const napcatRevealRoute = handlerFor('/api/qq-bridge/napcat/reveal')
+  const napcatRevealRoute = handlerFor('/api/bridge-to-world/napcat/reveal')
   const resRevealEvil = makeRes()
   await napcatRevealRoute(
-    req('POST', { url: '/api/qq-bridge/napcat/reveal', headers: { origin: 'https://evil.example' } }),
+    req('POST', { url: '/api/bridge-to-world/napcat/reveal', headers: { origin: 'https://evil.example' } }),
     resRevealEvil,
   )
   check('S1：POST /napcat/reveal 带站外 Origin → 403（没走到动作）', resRevealEvil.out.status === 403, `${resRevealEvil.out.status} ${errOf(resRevealEvil)}`)
@@ -1832,7 +1833,7 @@ function sawSentText(s) {
   // content-type 只在**带请求体**时要求 JSON。三个动作本身没有体，
   // 所以空体 POST 放行到动作层 —— 但来源判定照样生效（见上面的 403 用例）。
   const resNoCt = makeRes()
-  await napcatLaunchRoute(req('POST', { url: '/api/qq-bridge/napcat/launch', contentType: null }), resNoCt)
+  await napcatLaunchRoute(req('POST', { url: '/api/bridge-to-world/napcat/launch', contentType: null }), resNoCt)
   let emptyBody = null
   try {
     emptyBody = JSON.parse(resNoCt.out.body)
@@ -1848,7 +1849,7 @@ function sawSentText(s) {
   // 空体 + 站外 Origin → 仍然 403：这是放宽 content-type 之后的安全底线。
   const resEmptyEvil = makeRes()
   await napcatLaunchRoute(
-    req('POST', { url: '/api/qq-bridge/napcat/launch', contentType: null, headers: { origin: 'https://evil.example' } }),
+    req('POST', { url: '/api/bridge-to-world/napcat/launch', contentType: null, headers: { origin: 'https://evil.example' } }),
     resEmptyEvil,
   )
   check(
@@ -1860,7 +1861,7 @@ function sawSentText(s) {
   // 带请求体时：text/plain（跨站无预检时唯一可用的那类）→ 403；application/json → 放行。
   const resBodyText = makeRes()
   await napcatLaunchRoute(
-    req('POST', { url: '/api/qq-bridge/napcat/launch', contentType: 'text/plain', contentLength: 11 }),
+    req('POST', { url: '/api/bridge-to-world/napcat/launch', contentType: 'text/plain', contentLength: 11 }),
     resBodyText,
   )
   check(
@@ -1870,7 +1871,7 @@ function sawSentText(s) {
   )
   const resBodyJson = makeRes()
   await napcatLaunchRoute(
-    req('POST', { url: '/api/qq-bridge/napcat/launch', contentLength: 11 }),
+    req('POST', { url: '/api/bridge-to-world/napcat/launch', contentLength: 11 }),
     resBodyJson,
   )
   let bodyJson = null
@@ -1888,7 +1889,7 @@ function sawSentText(s) {
   // 卡片同源 + JSON content-type → 放行到动作层（这台机器没装 NapCat，动作本身 ok:false）。
   const resLaunchOk = makeRes()
   await napcatLaunchRoute(
-    req('POST', { url: '/api/qq-bridge/napcat/launch', headers: { origin: 'http://127.0.0.1:3080' } }),
+    req('POST', { url: '/api/bridge-to-world/napcat/launch', headers: { origin: 'http://127.0.0.1:3080' } }),
     resLaunchOk,
   )
   let launchBody = null
@@ -1904,7 +1905,7 @@ function sawSentText(s) {
   )
 
   const resMethodMiss = makeRes()
-  await napcatLaunchRoute(req('GET', { url: '/api/qq-bridge/napcat/launch' }), resMethodMiss)
+  await napcatLaunchRoute(req('GET', { url: '/api/bridge-to-world/napcat/launch' }), resMethodMiss)
   check(
     'S1：方法与路由不符 → 405 且文案是中文',
     resMethodMiss.out.status === 405 && /[\u4e00-\u9fa5]/.test(errOf(resMethodMiss)),
@@ -1914,11 +1915,11 @@ function sawSentText(s) {
   // launch / reveal 在测试机上必然失败（没有 NapCat，也不该真去开文件管理器），
   // 但必须**回 JSON 而不是抛** —— 抛出去会让宿主那条请求挂死。
   // 这里用 legacy 那份路由：它的 installDir 是不存在的目录，所以 reveal 不会真的启动进程。
-  const legacyReveal = capturedRoutes.find((r) => r.path === '/api/qq-bridge/napcat/reveal')?.handler
-  const legacyLaunch = capturedRoutes.find((r) => r.path === '/api/qq-bridge/napcat/launch')?.handler
+  const legacyReveal = capturedRoutes.find((r) => r.path === '/api/bridge-to-world/napcat/reveal')?.handler
+  const legacyLaunch = capturedRoutes.find((r) => r.path === '/api/bridge-to-world/napcat/launch')?.handler
   for (const [label, handler] of [['reveal', legacyReveal], ['launch', legacyLaunch]]) {
     const res = makeRes()
-    await handler(req('POST', { url: `/api/qq-bridge/napcat/${label}` }), res)
+    await handler(req('POST', { url: `/api/bridge-to-world/napcat/${label}` }), res)
     let body = null
     try {
       body = JSON.parse(res.out.body)
@@ -1939,7 +1940,7 @@ function sawSentText(s) {
 //   独立 ctx（自己的 handler map、自己的 statePath、假 WebSocket）—— 与前面的用例完全隔离，
 //   也正因为隔离，这里可以真跑一遍“发送成功”的路径。
 {
-  const dir = mkdtempSync(join(tmpdir(), 'qq-bridge-sticker-tool-'))
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-to-world-sticker-tool-'))
   const statePathS = join(dir, 'state.json')
   const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
   const hash = hashOfBuffer(png)
@@ -1991,7 +1992,7 @@ function sawSentText(s) {
       this.onclose?.({ code: 1000 })
     }
   }
-  // 图片缓存目录也跟着落到临时目录：否则 listImageCache / findSourceByHash 会去扫用户真实的 qq-bridge-images。
+  // 图片缓存目录也跟着落到临时目录：否则 listImageCache / findSourceByHash 会去扫用户真实的 bridge-to-world-images。
   process.env.DSH_HOME = join(dir, 'home')
 
   const stickerHandlers = {}
@@ -2038,8 +2039,8 @@ function sawSentText(s) {
   })
   await new Promise((r) => setTimeout(r, 20))
 
-  const stickerTool = registered2.find((t) => t.name === 'qq_bridge_sticker')
-  const status2 = registered2.find((t) => t.name === 'qq_bridge_status')
+  const stickerTool = registered2.find((t) => t.name === 'bridge-qq-sticker')
+  const status2 = registered2.find((t) => t.name === 'bridge-status')
   check('表情包工具在独立 ctx 里也注册', !!stickerTool && !!status2, registered2.map((t) => t.name).join(','))
 
   // 空表：list 给一句提示（不是空白，也不是报错）
@@ -2048,7 +2049,7 @@ function sawSentText(s) {
     check('list：没有登记时给一句提示', out.count === 0 && String(out.note).includes('save'), JSON.stringify(out))
   }
 
-  // 闸门：与 qq_bridge_send 同一道 —— 非 QQ 轮第一次调用只回确认
+  // 闸门：与 bridge-qq-send 同一道 —— 非 QQ 轮第一次调用只回确认
   {
     stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'user/message', data: { source: { kind: 'user' } } })
     stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'turn/start', data: { turn: 1 } })
@@ -2061,9 +2062,9 @@ function sawSentText(s) {
   {
     const out = JSON.parse(await stickerTool.execute({ action: 'save', fromLast: true, mood: '无语', description: '一只无语的猫' }))
     check('save：fromLast 登记成功', out.ok === true && out.hash === shortHash(hash), JSON.stringify(out))
-    check('save：图片本体复制进 qq-bridge-stickers/', existsSync(join(dir, 'qq-bridge-stickers', `${hash}.png`)))
-    check('save：file 是相对 statePath 的路径', out.file === `qq-bridge-stickers/${hash}.png`, String(out.file))
-    const onDisk = loadStickers(join(dir, 'qq-bridge-stickers.json'))
+    check('save：图片本体复制进 bridge-to-world-stickers/', existsSync(join(dir, 'bridge-to-world-stickers', `${hash}.png`)))
+    check('save：file 是相对 statePath 的路径', out.file === `bridge-to-world-stickers/${hash}.png`, String(out.file))
+    const onDisk = loadStickers(join(dir, 'bridge-to-world-stickers.json'))
     check(
       'save：登记表已落盘（source 记了群号）',
       onDisk.stickers[hash]?.source === 'group:12345678' && onDisk.stickers[hash]?.mood === '无语',
@@ -2096,7 +2097,7 @@ function sawSentText(s) {
 
   // send：真发一张（base64 出站，不走本地路径）
   {
-    stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'user/message', data: { source: { kind: 'plugin', plugin: 'qq-bridge' } } })
+    stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'user/message', data: { source: { kind: 'plugin', plugin: 'bridge-to-world' } } })
     stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'turn/start', data: { turn: 1 } })
 
     const noDest = JSON.parse(await stickerTool.execute({ action: 'send', hash }))
@@ -2112,7 +2113,7 @@ function sawSentText(s) {
     check('send：图片走 base64://（不用本地路径）', file.startsWith('base64://') && !file.includes(dir), file.slice(0, 24))
     check('send：base64 解出来就是原图', Buffer.from(file.slice('base64://'.length), 'base64').equals(png))
 
-    const after = loadStickers(join(dir, 'qq-bridge-stickers.json'))
+    const after = loadStickers(join(dir, 'bridge-to-world-stickers.json'))
     check(
       'send：更新 sentCount / lastSentAt',
       after.stickers[hash]?.sentCount === 1 && typeof after.stickers[hash]?.lastSentAt === 'number',
@@ -2142,8 +2143,8 @@ function sawSentText(s) {
   // ★ 超长出站：一条都不发（不再分段），并且**不碰 transport**。
   //   QQ 不该发长消息 —— 超长直接拒绝，让模型缩短后重发。
   {
-    const sendTool2 = registered2.find((t) => t.name === 'qq_bridge_send')
-    const sim2 = registered2.find((t) => t.name === 'qq_bridge_simulate')
+    const sendTool2 = registered2.find((t) => t.name === 'bridge-qq-send')
+    const sim2 = registered2.find((t) => t.name === 'bridge-qq-simulate')
     // 先记一个目的地：这条消息走 record 分支（不进白名单外的群），不会注入会话。
     await sim2.execute({ text: '记一下目的地', userId: 'test-user' })
     stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'turn/start', data: { turn: 2 } })
@@ -2287,7 +2288,7 @@ function sawSentText(s) {
       }
     }
     const qqTurn = (turn, text) => {
-      stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'user/message', data: { source: { kind: 'plugin', plugin: 'qq-bridge' } } })
+      stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'user/message', data: { source: { kind: 'plugin', plugin: 'bridge-to-world' } } })
       stickerHandlers['session/event']({ id: 'session-sticker' }, { type: 'turn/start', data: { turn } })
       stickerHandlers['session/event'](
         { id: 'session-sticker' },
@@ -2379,8 +2380,8 @@ function sawSentText(s) {
     }
     apply(ctx3, { targetSessionId: 'session-x', statePath: join(dir, 'state-nodebug.json'), debugTools: false, onebotUrl: '' })
     check(
-      'qq_bridge_sticker 不受 debugTools 限制',
-      registered3.some((t) => t.name === 'qq_bridge_sticker') && !registered3.some((t) => t.name === 'qq_bridge_status'),
+      'bridge-qq-sticker 不受 debugTools 限制',
+      registered3.some((t) => t.name === 'bridge-qq-sticker') && !registered3.some((t) => t.name === 'bridge-status'),
       registered3.map((t) => t.name).join(','),
     )
   }
@@ -2405,7 +2406,7 @@ function sawSentText(s) {
 //   3. 值没变就命中缓存，**不再枚举**模型列表（`listModels` 的调用次数就是观测点）。
 //   独立 ctx + 独立 statePath：与前面的用例完全隔离，也不碰共享的 `resolvedSettings` / `config`。
 {
-  const dir = mkdtempSync(join(tmpdir(), 'qq-bridge-vision-'))
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-to-world-vision-'))
   const statePathV = join(dir, 'state.json')
   // 一张**没有登记**过的图：describeImage 会真的走到多模态模型那条路。
   const pngV = Buffer.from('89504e470d0a1a0a0000000d4948445200000002000000020806000000', 'hex')
@@ -2482,7 +2483,7 @@ function sawSentText(s) {
   ctxV.inject = (_deps, cb) => cb(ctxV)
   // 起始设置：显式写死 `provider/model` —— 这条路径解析时**不枚举**模型列表。
   writeFileSync(
-    join(dir, 'qq-bridge-settings.json'),
+    join(dir, 'bridge-to-world-settings.json'),
     `${JSON.stringify({ version: 1, values: { visionModel: 'prov-a/explicit-a' } })}\n`,
     'utf8',
   )
@@ -2498,9 +2499,9 @@ function sawSentText(s) {
     napcatInstallDir: join(dir, 'no-napcat'),
   })
 
-  const statusV = toolsV.find((t) => t.name === 'qq_bridge_status')
-  const simV = toolsV.find((t) => t.name === 'qq_bridge_simulate')
-  const routeV = routesV.find((r) => r.path === '/api/qq-bridge/settings')
+  const statusV = toolsV.find((t) => t.name === 'bridge-status')
+  const simV = toolsV.find((t) => t.name === 'bridge-qq-simulate')
+  const routeV = routesV.find((r) => r.path === '/api/bridge-to-world/settings')
   check('视觉模型：独立 ctx 挂上了状态工具与设置路由', !!statusV && !!simV && !!routeV)
 
   // 用设置接口改值 —— 与真机上卡片的路径一致（写文件后调 applySettingChanges）。
@@ -2510,7 +2511,7 @@ function sawSentText(s) {
     await routeV.handler(
       {
         method: 'POST',
-        url: '/api/qq-bridge/settings',
+        url: '/api/bridge-to-world/settings',
         socket: { remoteAddress: '127.0.0.1' },
         headers: { 'content-type': 'application/json' },
         async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ set })) },
@@ -2658,7 +2659,7 @@ function sawSentText(s) {
 //   字数预算装不下的窗口内条目同样计入。
 //   独立 ctx + 独立 statePath：与前面的用例完全隔离，也不碰共享的 `resolvedSettings` / `config`。
 {
-  const dirA = mkdtempSync(join(tmpdir(), 'qq-bridge-digest-'))
+  const dirA = mkdtempSync(join(tmpdir(), 'bridge-to-world-digest-'))
   const statePathA = join(dirA, 'state.json')
   writeFileSync(statePathA, `${JSON.stringify({ buffer: [] })}\n`, 'utf8')
 
@@ -2701,7 +2702,7 @@ function sawSentText(s) {
     napcatInstallDir: join(dirA, 'no-napcat'),
   }
   apply(ctxA, configA)
-  const simA = toolsA.find((t) => t.name === 'qq_bridge_simulate')
+  const simA = toolsA.find((t) => t.name === 'bridge-qq-simulate')
 
   // 只记录：wakeProbability=0，正文里也没有昵称 → record（进缓冲）。
   const recordA = async () => { await simA.execute({ text: 'aaaa', userId: 'test-user', nickname: '甲' }) }
@@ -2843,7 +2844,7 @@ function sawSentText(s) {
     fakeAgent = null
     delete resolvedSettings.delivery
     fire('turn/end', { reason: { kind: 'completed' } })
-    fire('user/message', { source: { kind: 'plugin', plugin: 'qq-bridge' } })
+    fire('user/message', { source: { kind: 'plugin', plugin: 'bridge-to-world' } })
     fire('turn/start', { turn: 12 })
     fire('assistant/message', { message: { content: [{ type: 'text', text: '[QQ]异步失败之后照发[/QQ]' }] } })
     fire('turn/end', { reason: { kind: 'completed' } })
@@ -2867,7 +2868,7 @@ function sawSentText(s) {
 //   正文是挂载那一刻的快照，里面内嵌了出站字数上限 —— 签名少一项就是同一类 bug：
 //   把上限从 1500 改成 300 却不重挂，常驻提示仍写 1500，模型写 600 字会被 too-long 丢掉。
 {
-  const dir = mkdtempSync(join(tmpdir(), 'qq-bridge-usage-'))
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-to-world-usage-'))
   const statePathU = join(dir, 'state.json')
   writeFileSync(statePathU, `${JSON.stringify({ buffer: [] })}\n`, 'utf8')
 
@@ -2936,7 +2937,7 @@ function sawSentText(s) {
       replyMaxChars: 1500,
       napcatInstallDir: join(dir, 'no-napcat'),
     })
-    const simU = toolsU.find((t) => t.name === 'qq_bridge_simulate')
+    const simU = toolsU.find((t) => t.name === 'bridge-qq-simulate')
     check('S2：独立 ctx 挂上了模拟工具', !!simU)
 
     // 唤醒一次 → ensureTargetAgent 命中活 agent → 挂上用法说明。
@@ -2952,13 +2953,13 @@ function sawSentText(s) {
 
     // 改一个提示词**不依赖**的设置 → 不重挂（否则改昵称也要白挂一次）。
     resolvedU.nicknames = ['244', '小助手']
-    handlersU['settings/updated']?.('qq-bridge')
+    handlersU['settings/updated']?.('bridge-to-world')
     check('S2：改 nicknames（提示词不依赖）→ 不重挂', sectionsU.length === 1, String(sectionsU.length))
     check('S2：不重挂时没有卸载过旧片段', unmountedU.length === 0, JSON.stringify(unmountedU))
 
     // 改 replyMaxChars → 必须重挂，且新提示词里的上限跟着变。
     resolvedU.replyMaxChars = 300
-    handlersU['settings/updated']?.('qq-bridge')
+    handlersU['settings/updated']?.('bridge-to-world')
     check(
       'S2：改 replyMaxChars → 确实重挂（并卸掉旧片段）',
       sectionsU.length === 2 && unmountedU.length === 1,
@@ -2969,7 +2970,7 @@ function sawSentText(s) {
 
     // 改 replyMode → 同样重挂（原有行为不能退化）。
     resolvedU.replyMode = 'tool'
-    handlersU['settings/updated']?.('qq-bridge')
+    handlersU['settings/updated']?.('bridge-to-world')
     check(
       'S2：改 replyMode → 仍然重挂',
       sectionsU.length === 3 && unmountedU.length === 2,
@@ -2992,7 +2993,7 @@ function sawSentText(s) {
 //   命中死句柄时每次唤醒都投给已销毁的 agent，`resume` 永不再执行，
 //   台账逐条记 `wake-failed`，事后查不出句柄已死。
 {
-  const dir = mkdtempSync(join(tmpdir(), 'qq-bridge-handles-'))
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-to-world-handles-'))
   const statePathH = join(dir, 'state.json')
   writeFileSync(statePathH, `${JSON.stringify({ buffer: [] })}\n`, 'utf8')
 
@@ -3045,8 +3046,8 @@ function sawSentText(s) {
       groupWhitelist: [],
       napcatInstallDir: join(dir, 'no-napcat'),
     })
-    const simH = toolsH.find((t) => t.name === 'qq_bridge_simulate')
-    const statusH = toolsH.find((t) => t.name === 'qq_bridge_status')
+    const simH = toolsH.find((t) => t.name === 'bridge-qq-simulate')
+    const statusH = toolsH.find((t) => t.name === 'bridge-status')
     const handlesOf = async () => JSON.parse(await statusH.execute({})).resumedHandles
     const wakeH = () => simH.execute({ text: '244 你好', userId: 'h-user', nickname: '群友' })
 

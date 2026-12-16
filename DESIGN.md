@@ -1,4 +1,4 @@
-# dsh-qq-bridge 设计草案
+# dsh-bridge-to-world 设计草案
 
 > 目标：把 **一个指定的、已存在的 DSH 会话**（当前目标：
 > `<TARGET_SESSION_ID>`，<TARGET_WORKSPACE> 工作区）
@@ -6,7 +6,7 @@
 
 ## 1. 与现有 QQ 插件的根本区别
 
-| | 现有 QQ 插件（官方 / community / qqchat） | dsh-qq-bridge |
+| | 现有 QQ 插件（官方 / community / qqchat） | dsh-bridge-to-world |
 |---|---|---|
 | 会话模型 | 每个 QQ 私聊/群 → **新建**一个独立会话 | **固定指向一个已存在的 sessionId** |
 | 上下文 | 从零开始 | **原样继承**（会话日志即上下文） |
@@ -53,18 +53,18 @@ ensureTargetAgent():
 
 | 用途 | 接口 |
 |---|---|
-| 构造消息 | `createUserMessage({ content:[{type:'text',text}], source:{kind:'plugin',plugin:'qq-bridge'} })`（`@deepseek-ai/dsh-llm`） |
+| 构造消息 | `createUserMessage({ content:[{type:'text',text}], source:{kind:'plugin',plugin:'bridge-to-world'} })`（`@deepseek-ai/dsh-llm`） |
 | 唤醒一轮 | `agent.followup(message)`，包在 `ctx.agents.withInitiator(agent, …)` 里 |
 | 只喂上下文不唤醒 | `agent.inject(message)`（**当前未使用**，见 §2 的说明） |
 | 出站回收 | `ctx.on('session/event', (session, event) => …)`；`event.type ∈ {user/message, assistant/message, turn/end}` |
 | 找/加载会话 | `ctx.agents.get(id)` / `ctx.agents.roots()` / `agents.resume({resumeSessionId, setup?})` → `AgentHandle{agent, dispose()}` |
-| 设置持久化 | `settings.register('qq-bridge', Schema, {base, applies:'live'})`；`get/describe/update/mutate` |
+| 设置持久化 | `settings.register('bridge-to-world', Schema, {base, applies:'live'})`；`get/describe/update/mutate` |
 | 设置界面 | client 半注册 `settings.section`（list，`{id, order, label}`） |
 | **M2 传输** | 内置全局 `WebSocket`（Node ≥ 22，零依赖）：连 NapCat 正向 WS；`access_token` 走**查询串**（WHATWG WebSocket 不支持自定义请求头） |
 | **M2 凭据** | `ctx.get('credentials').resolve(ref)`，`ref` 是环境变量名；每次建连**重新解析**（不得缓存） |
 | **M2 出站** | `{action:'send_private_msg', params:{user_id, message:[{type:'text',data:{text}}]}}`（群则 `send_group_msg` + `group_id`）；`echo` 配对回包 |
 
-## 5. 设置项（settings 命名空间 `qq-bridge`）
+## 5. 设置项（settings 命名空间 `bridge-to-world`）
 
 | 键 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -87,7 +87,7 @@ Config（`cordis.patch.yml`）另有：`agentPreset`、`statePath`、`debugTools
 
 ## 6. 设置界面（client 半）
 
-一页 `settings.section`“QQ 桥接”：
+一页 `settings.section`“世界桥”：
 - **昵称**：标签式增删（chips）
 - **白名单**：私聊/群两组列表增删（可一键填入当前会话/最近发送者 openid）
 - **唤醒概率**：0–100% 滑块（默认 5%），旁边显示“约每 N 条醒一次”
@@ -118,7 +118,7 @@ Config（`cordis.patch.yml`）另有：`agentPreset`、`statePath`、`debugTools
 思路：**不把 NapCat 打进仓库**，而是在需要时由插件从官方 Releases 现取并托管。
 
 ```
-qq_bridge_napcat
+bridge-qq-napcat
   status     → QQ 是否装了 / NapCat 在不在 / 代理配没配 / 端口对不对
   download   → 取发行包 → sha256 校验 → 解包到 $DSH_HOME/napcat
   configure  → 写 config/onebot11.json（正向 WS 端口 + token），免点 WebUI
@@ -146,7 +146,7 @@ qq_bridge_napcat
 - **M2** ✅ **已完成，并已在真实 NapCat + 真实 QQ 上端到端跑通**（收/发/三种策略分支全部实测）。
   传输层 `onebot.js`；离线测试 `test-onebot.mjs`；真机实录见 `HANDOVER.md` §12。
 - **M3** ✅ **已完成并真机验证（读 / 写 / 生效全通）**：设置界面 —— `设置 → 插件 → 插件配置`
-  里的“QQ 桥接”卡片。
+  里的“世界桥”卡片。
   关键发现：那一页**按 settings 命名空间派发卡片**，只有宿主半 = 交集为空 = 界面上什么都不出现，
   所以补了浏览器半 `client/client.js`（手写 `__ModuleLoader__` bundle，不依赖构建步骤）
   与 `package.json` 的 `dsh.client`。详见 `HANDOVER.md` §15。
@@ -187,12 +187,12 @@ qq_bridge_napcat
 
 | 模块 | 负责 | 状态落在 |
 |---|---|---|
-| `lib/qzone/` | QQ 空间：动态、评论、回复、签名、频率闸门 | `qq-bridge-qzone.json` + 独立的 `qq-bridge-qzone-usage.json` |
+| `lib/qzone/` | QQ 空间：动态、评论、回复、签名、频率闸门 | `bridge-to-world-qzone.json` + 独立的 `bridge-to-world-qzone-usage.json` |
 | `lib/bilibili/` | B 站：登录（WBI 签名）、搜索、视频、字幕、评论草稿、音轨 | `bilibili/` |
-| `lib/browser/` | 一个常驻的有头 Edge（playwright-core + 独立 profile） | `qq-bridge-browser/` |
-| `lib/douyin/` | 抖音：单条链接的文案 / 评论 / 截图 / 音轨 | `qq-bridge-shots/` |
+| `lib/browser/` | 一个常驻的有头 Edge（playwright-core + 独立 profile） | `bridge-to-world-browser/` |
+| `lib/douyin/` | 抖音：登录态/二维码、单条观看、评论区翻页+楼中楼、站内搜索、互动消息、私信只读（`im.js`）、点赞/评论/回复/收藏（`actions.js`）、发布作品（`publish.js`）、**用户主页 + 该作者其他作品（`author.js`，S-21）**、抽帧参数；写闸在 `gate.js` | `bridge-to-world-shots/` + `bridge-to-world-douyin/`（KILL/账本/收据/锁） |
 | `lib/web/` | 网页阅读与搜索（RSS 主路 + 页面兜底） | 无状态 |
-| `lib/media/` | 抽帧、ffmpeg 转 wav、下载 | `qq-bridge-shots/`、`qq-bridge-audio/` |
+| `lib/media/` | 抽帧、ffmpeg 转 wav、下载 | `bridge-to-world-shots/`、`bridge-to-world-audio/` |
 | `lib/whisper/` | 本地听写（faster-whisper + venv） | `whisper-models/`、`whisper-venv/` |
 
 **几个刻意的取舍**：

@@ -1,7 +1,7 @@
 /**
- * dsh-qq-bridge —— 浏览器半（client half）
+ * dsh-bridge-to-world —— 浏览器半（client half）
  *
- * 作用：在 **设置 → 插件 → 插件配置** 里放一张名为“QQ 桥接”的卡片，
+ * 作用：在 **设置 → 插件 → 插件配置** 里放一张名为“世界桥”的卡片，
  * 用来改昵称、白名单、唤醒概率、目标会话这些设置 —— 也就是用户要的那个界面。
  *
  * 为什么这里的东西长得不像源码：
@@ -13,12 +13,12 @@
  *   参考实现：第三方插件 `dshmarket` 的 `client/client.js`（同样是手写/预构建产物）。
  *
  * 与宿主半的约定：
- *   - `id` 必须等于包名 `dsh-qq-bridge`；
- *   - 卡片注册进 `settings.plugin.item`，**key 必须等于宿主注册的 settings 命名空间** `qq-bridge`，
+ *   - `id` 必须等于包名 `dsh-bridge-to-world`；
+ *   - 卡片注册进 `settings.plugin.item`，**key 必须等于宿主注册的 settings 命名空间** `bridge-to-world`，
  *     否则配置页那一栏里什么都不会出现（它按命名空间派发）。
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-qq-bridge',
+  id: 'dsh-bridge-to-world',
   factory: (require) => {
     var module = { exports: {} }
     var exports = module.exports
@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     const h = react.createElement
 
     /** settings 命名空间，必须与 index.js 里的 NS 一致。 */
-    const NS = 'qq-bridge'
+    const NS = 'bridge-to-world'
 
     // ── 表单描述 ──────────────────────────────────────────────────────────────
     // 加一个设置项 = 在这里加一行。kind: text | list | number | boolean | select
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
           ['tool', '工具调用'],
           ['always', '整轮都发'],
         ],
-        hint: '标记块 = 只发块里的内容；工具调用 = 关掉标记块、改用 qq_bridge_send 发送（每轮多一次模型调用，但发不出去时有明确反馈）；整轮都发 = 技术内容也会进群，慎用。',
+        hint: '标记块 = 只发块里的内容；工具调用 = 关掉标记块、改用 bridge-qq-send 发送（每轮多一次模型调用，但发不出去时有明确反馈）；整轮都发 = 技术内容也会进群，慎用。',
       },
       {
         key: 'delivery',
@@ -151,7 +151,7 @@ window.__ModuleLoader__.load({
       { key: 'listenIdleMinutes', label: '跟随窗（分钟）', kind: 'number', hint: '被叫起来后自动跟随的时长，0 = 不跟随。' },
       { key: 'groupReplyMinGapSec', label: '群回复间隔（秒）', kind: 'number', hint: '同一个群两次唤醒之间至少隔多少秒。' },
       { key: 'groupReplyPerHour', label: '群回复每小时上限', kind: 'number', hint: '同一个群每小时最多唤醒多少次。' },
-      { key: 'outboundConfirm', label: '出站二次确认', kind: 'boolean', hint: '从 DSH 界面发起的那一轮，第一次调 qq_bridge_send 先问一句「确认要发吗」。' },
+      { key: 'outboundConfirm', label: '出站二次确认', kind: 'boolean', hint: '从 DSH 界面发起的那一轮，第一次调 bridge-qq-send 先问一句「确认要发吗」。' },
       // ↓ 语音（旧卡片也漏了这两项，等于设了改不了）
       { key: 'voiceId', label: 'Breeze 音色 ID', kind: 'text', hint: 'Breeze 音色 id（voc_ 开头）；留空 = 不能发语音。' },
       { key: 'voiceEnvFile', label: '语音密钥文件', kind: 'text', hint: '存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。' },
@@ -180,7 +180,7 @@ window.__ModuleLoader__.load({
         key: 'webEnabled',
         label: '网页阅读与搜索',
         kind: 'boolean',
-        hint: '读网页正文、用搜索引擎找链接；关掉后 qq_bridge_read / qq_bridge_search 一律拒绝。',
+        hint: '读网页正文、用搜索引擎找链接；关掉后 bridge-web-read / bridge-web-search 一律拒绝。',
       },
       {
         key: 'bilibiliEnabled',
@@ -652,11 +652,11 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { style: S.wrap },
-          h('div', { style: S.title }, 'QQ 桥接'),
+          h('div', { style: S.title }, '世界桥'),
           h(
             'div',
             { style: S.sub },
-            '这个部署没有为 qq-bridge 提供可写的设置服务（settings 提供者没挂载，或连接处于内存模式）。',
+            '这个部署没有为 bridge-to-world 提供可写的设置服务（settings 提供者没挂载，或连接处于内存模式）。',
           ),
           h(
             'div',
@@ -666,7 +666,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: S.hint },
-            '先看诊断里「本机接口」那项：若宿主没有 webServer 服务，接口挂不上（此时仍可点右上角「打开配置文件」，改 profile 的 cordis.patch.yml 里 `- id: qq-bridge` 的 config 后重启）。',
+            '先看诊断里「本机接口」那项：若宿主没有 webServer 服务，接口挂不上（此时仍可点右上角「打开配置文件」，改 profile 的 cordis.patch.yml 里 `- id: bridge-to-world` 的 config 后重启）。',
           ),
           h(
             'div',
@@ -818,7 +818,7 @@ window.__ModuleLoader__.load({
       const header = h(
         'div',
         { style: { display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' } },
-        h('span', { style: { ...S.title, fontSize: '17px', letterSpacing: '0.04em' } }, 'QQ 桥接'),
+        h('span', { style: { ...S.title, fontSize: '17px', letterSpacing: '0.04em' } }, '世界桥'),
         h('span', { style: S.sub }, dirty ? '有未保存的改动' : '把固定的 DSH 会话接到 QQ'),
         h(
           'span',
@@ -914,15 +914,15 @@ window.__ModuleLoader__.load({
      * 绑一个**可写的**设置域。导出（经 __test）以便离线测试。
      *
      * 两代 DSH 对“这个插件的设置”用的 key 不一样：
-     *   0.1.5-rc.3：settings 命名空间 —— `qq-bridge`（宿主半 register 出来的）；
-     *   0.2.0     ：profile **entry id** —— `include:qq-bridge`（由插件自己的 Config 投影而来）。
-     * 只绑前者的话，0.2.0 上永远拿到 `unavailable`，用户看到的就是“这个部署没有为 qq-bridge
+     *   0.1.5-rc.3：settings 命名空间 —— `bridge-to-world`（宿主半 register 出来的）；
+     *   0.2.0     ：profile **entry id** —— `include:bridge-to-world`（由插件自己的 Config 投影而来）。
+     * 只绑前者的话，0.2.0 上永远拿到 `unavailable`，用户看到的就是“这个部署没有为 bridge-to-world
      * 提供可写的设置服务”（2026-10-01 桌面端真机）。所以**两个都绑，谁 ready 用谁**。
      */
     /** 0.2.0 的兜底数据源：宿主自己挂的本机接口（见宿主半的 handleSettingsRequest）。 */
-    const API_PATH = '/api/qq-bridge/settings'
+    const API_PATH = '/api/bridge-to-world/settings'
     /** NapCat 操作接口（宿主半不受 legacy 门控，两代宿主都挂）。 */
-    const NAPCAT_API = '/api/qq-bridge/napcat'
+    const NAPCAT_API = '/api/bridge-to-world/napcat'
     /** 稳定引用：useSyncExternalStore 的 getSnapshot 每次返回新对象会死循环。 */
     const LOADING_SNAPSHOT = { status: 'loading' }
     const UNAVAILABLE_SNAPSHOT = { status: 'unavailable' }
@@ -1000,7 +1000,7 @@ window.__ModuleLoader__.load({
         },
         /** 撤销一个字段的本机覆盖：接口本来就支持 `unset`，这里只是把它暴露给卡片。 */
         unset: async (field) => {
-          if (typeof fetch !== 'function') throw new Error('qq-bridge: 这个环境没有 fetch')
+          if (typeof fetch !== 'function') throw new Error('bridge-to-world: 这个环境没有 fetch')
           const res = await fetch(API_PATH, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -1017,9 +1017,9 @@ window.__ModuleLoader__.load({
      * 绑一个**可写的**设置域。导出（经 __test）以便离线测试。
      *
      * 两代 DSH 对“这个插件的设置”用的 key 不一样：
-     *   0.1.5-rc.3：settings 命名空间 —— `qq-bridge`（宿主半 register 出来的）；
-     *   0.2.0     ：profile **entry id** —— `include:qq-bridge`（由插件自己的 Config 投影而来）。
-     * 只绑前者的话，0.2.0 上永远拿到 `unavailable`，用户看到的就是“这个部署没有为 qq-bridge
+     *   0.1.5-rc.3：settings 命名空间 —— `bridge-to-world`（宿主半 register 出来的）；
+     *   0.2.0     ：profile **entry id** —— `include:bridge-to-world`（由插件自己的 Config 投影而来）。
+     * 只绑前者的话，0.2.0 上永远拿到 `unavailable`，用户看到的就是“这个部署没有为 bridge-to-world
      * 提供可写的设置服务”（2026-10-01 桌面端真机）。所以**两个都绑、谁 ready 用谁**；
      * **全都不 ready** 时再退到宿主自己的本机接口（0.2.0 的兜底，见 createApiScope）。
      */
@@ -1028,13 +1028,13 @@ window.__ModuleLoader__.load({
       const candidates = []
       // 0.2.0 的表单 key 到底叫什么，源码里能看到的写法**全试一遍**（谁 ready 用谁）：
       // settings 命名空间 / profile entry id / 包名，以及带 include: 前缀的两种。
-      for (const namespace of [NS, `include:${NS}`, 'dsh-qq-bridge', 'include:dsh-qq-bridge']) {
+      for (const namespace of [NS, `include:${NS}`, 'dsh-bridge-to-world', 'include:dsh-bridge-to-world']) {
         try {
           const scope = service.bind({ namespace })
           if (scope && typeof scope === 'object') candidates.push({ namespace, scope })
         } catch (error) {
           // 某个候选绑不上不影响另一个。
-          console?.debug?.(`qq-bridge: bind(${namespace}) 失败：${error?.message ?? error}`)
+          console?.debug?.(`bridge-to-world: bind(${namespace}) 失败：${error?.message ?? error}`)
         }
       }
       const snapshotOf = (candidate) => {
@@ -1097,7 +1097,7 @@ window.__ModuleLoader__.load({
           const candidate = readyScope()
           if (candidate && typeof candidate.scope.set === 'function') return candidate.scope.set(field, value)
           if (api.getSnapshot().status === 'ready') return api.set(field, value)
-          throw new Error('qq-bridge: 没有可写的设置源')
+          throw new Error('bridge-to-world: 没有可写的设置源')
         },
         /**
          * 撤销一个字段的本机覆盖。
@@ -1142,11 +1142,11 @@ window.__ModuleLoader__.load({
             scoped.slots.inject(slot, () => scoped.slots.register({ ...options, name: slot }, card))
           } catch (error) {
             // 这个版本的 DSH 没有这个 slot —— 忽略，另一个会生效。
-            console?.debug?.(`qq-bridge: slot ${slot} unavailable (${error?.message ?? error})`)
+            console?.debug?.(`bridge-to-world: slot ${slot} unavailable (${error?.message ?? error})`)
           }
         }
         registerCard('settings.plugin.item', { key: NS })
-        registerCard('settings.plugins.tab', { id: NS, order: 100, label: () => 'QQ 桥接' })
+        registerCard('settings.plugins.tab', { id: NS, order: 100, label: () => '世界桥' })
       }
       // 每扇门里再互相兜一下（社区插件 `@linxin666/*` 的写法是 `ctx.get('webUiSettings') ?? ctx.settingsScope`）：
       // 万一某版本两个服务都在、或名字以后又微调，两条路都拿得到；`registered` 闸门保证只注册一次。
@@ -1160,7 +1160,7 @@ window.__ModuleLoader__.load({
       // 2026-11-24 实测（clients Service 目录只有 layout/locale/sessions/slots/theme/timer/
       // uiWorkspace/workspaces）：`settingsScope` 和 `webUiSettings` 都不存在，上面两条
       // `ctx.inject` 的回调永远不跑，卡片也就永远不出现。但 `settings.plugins.tab` 这个
-      // slot 还在（插件管理 WC 自己占了 `all`），而宿主半的 `/api/qq-bridge/settings`
+      // slot 还在（插件管理 WC 自己占了 `all`），而宿主半的 `/api/bridge-to-world/settings`
       // 本来就可用 —— 所以直接用本机接口当数据源，自己注册一个 tab。
       //
       // 用 setTimeout 推一拍：旧版 DSH 上让原生服务先注册，避免这里抢先；新版没有原生服务，
@@ -1175,7 +1175,7 @@ window.__ModuleLoader__.load({
         const scope = {
           namespaces: [],
           via: () => 'api',
-          detail: () => '本机接口 /api/qq-bridge/settings',
+          detail: () => '本机接口 /api/bridge-to-world/settings',
           getSnapshot: () => api.getSnapshot(),
           subscribe: (listener) => api.subscribe(listener),
           set: (field, value) => api.set(field, value),
@@ -1184,7 +1184,7 @@ window.__ModuleLoader__.load({
         const card = () =>
           h(Card, { scope, sessionsOf: () => ctx.get('sessions'), workspacesOf: () => ctx.get('workspaces') })
         // 两个挂载点都试：
-        //   ① settings.section —— 设置页左侧直接多一项「QQ 桥接」（世界控制台、皮肤就是这么挂的）；
+        //   ① settings.section —— 设置页左侧直接多一项「世界桥」（世界控制台、皮肤就是这么挂的）；
         //   ② settings.plugins.tab —— 设置 → 插件 里的页签（有些部署把插件 section 隐藏了，光靠它不显示）。
         const registerCard = (slot, options) => {
           try {
@@ -1192,18 +1192,18 @@ window.__ModuleLoader__.load({
               scoped.slots.register({ ...options, name: slot }, card),
             )
           } catch (error) {
-            console?.debug?.(`qq-bridge: slot ${slot} unavailable (${error?.message ?? error})`)
+            console?.debug?.(`bridge-to-world: slot ${slot} unavailable (${error?.message ?? error})`)
           }
         }
-        registerCard('settings.section', { id: 'qq-bridge', order: 30, label: () => 'QQ 桥接' })
-        registerCard('settings.plugins.tab', { id: NS, order: 100, label: () => 'QQ 桥接' })
+        registerCard('settings.section', { id: 'bridge-to-world', order: 30, label: () => '世界桥' })
+        registerCard('settings.plugins.tab', { id: NS, order: 100, label: () => '世界桥' })
       }
       ctx.inject(['slots'], (scoped) => {
         setTimeout(() => {
           try {
             setupApi(scoped)
           } catch (error) {
-            console?.debug?.(`qq-bridge: api 设置卡片注册失败 (${error?.message ?? error})`)
+            console?.debug?.(`bridge-to-world: api 设置卡片注册失败 (${error?.message ?? error})`)
           }
         }, 0)
       })
@@ -1213,7 +1213,7 @@ window.__ModuleLoader__.load({
     exports.inject = inject
     // 导出 name：Cordis 用它做插件标识，Slots inspect 里的 registrant 会显示成它
     // （不导的话那边显示的是产物里的 fallback 短名，排障时认不出是谁注册的卡片）。
-    exports.name = 'dsh-qq-bridge'
+    exports.name = 'dsh-bridge-to-world'
     // 纯函数给离线测试用（test-smoke.mjs 会在假 ctx 里真跑这个 bundle）。
     // Cordis 只认 apply / inject / name / Config，多余的导出它不管。
     exports.__test = { sessionOptions, draftFrom, parse, fields: FIELDS, bindSettings }

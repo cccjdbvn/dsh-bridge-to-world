@@ -1,9 +1,9 @@
 {
-  "name": "dsh-qq-bridge",
-  "version": "0.3.0",
+  "name": "dsh-bridge-to-world",
+  "version": "0.4.0",
   "type": "module",
   "main": "index.js",
-  "description": "Bridge one fixed DSH session to QQ (OneBot/NapCat) and keep its context, then let it go online: web page reading, search, Bilibili (subtitles/comments/transcription/frame grabs), single Douyin videos, and QQ Zone read/write. 把一个固定的 DSH 会话接到 QQ（OneBot/NapCat）：白名单 + @/昵称必唤醒 + 概率唤醒，并让它能读网页、搜索、看 B 站、看单条抖音、逛 QQ 空间。",
+  "description": "Bridge to the World (世界桥): bridge one fixed DSH session to QQ (OneBot/NapCat) and keep its context, then let it go online: web page reading, search, Bilibili (subtitles/comments/transcription/frame grabs), Douyin (login QR, video watch, in-site search, comments with replies, interaction notices, frame grabs, DM reading, like/comment/reply/favorite/publish behind a write gate), and QQ Zone read/write. 世界桥：把一个固定的 DSH 会话接到 QQ（OneBot/NapCat）：白名单 + @/昵称必唤醒 + 概率唤醒，并让它能读网页、搜索、看 B 站、看抖音（登录/观看/搜索/评论/互动消息/抽帧/私信，以及点赞、评论、回复、收藏、发布——写动作受写闸约束）、逛 QQ 空间。",
   "license": "MIT",
   "author": "sj244",
   "keywords": [
@@ -13,6 +13,8 @@
     "napcat",
     "qq",
     "bridge",
+    "bridge-to-world",
+    "世界桥",
     "qzone",
     "bilibili",
     "douyin",
@@ -21,21 +23,15 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cccjdbvn/dsh-qq-bridge.git"
+    "url": "git+https://github.com/cccjdbvn/dsh-bridge-to-world.git"
   },
-  "homepage": "https://github.com/cccjdbvn/dsh-qq-bridge#readme",
+  "homepage": "https://github.com/cccjdbvn/dsh-bridge-to-world#readme",
   "bugs": {
-    "url": "https://github.com/cccjdbvn/dsh-qq-bridge/issues"
+    "url": "https://github.com/cccjdbvn/dsh-bridge-to-world/issues"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-settings"
-      ],
-      "platform": "web"
     }
   },
   "exports": {
@@ -53,6 +49,7 @@
     "stickers.js",
     "client",
     "lib",
+    "tools",
     "assets",
     "screenshots.json",
     "cordis.patch.yml",
