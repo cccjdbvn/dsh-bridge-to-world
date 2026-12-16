@@ -660,6 +660,17 @@ node test-napcat.mjs    # M5：ZIP 解包 / sha256 校验 / 发行包选择 / �
 node test-stickers.mjs  # 表情包登记表：哈希 / 读写 / 查找 / 原子写 / importSticker 复制文件
 ```
 
+### 抖音改造测试（外部工作目录）
+
+`F:\DSH\work\douyin-refactor\run-tests.mjs` 是统一 runner：跑 10 套、逐套核对期望计数（120/151/26/44/41/31/13/53/24/14，共 **517**）。在任意目录：
+
+```powershell
+node F:\DSH\work\douyin-refactor\run-tests.mjs
+# → TOTAL 517/517 · 失败套数=0
+```
+
+新增测试要同时更新 runner 的 `SUITES` 和 `交接.md`；**不要**手抄数字到多处文档。这些测试文件不在插件包内（在 `douyin-refactor\`）。
+
 ## 路线
 
 | 里程碑 | 内容 |

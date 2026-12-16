@@ -1,5 +1,12 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-16 工程化：统一 runner、抽 comment-text、任务板
+
+- **抽纯函数**：`lib/douyin/comment-text.js` 从 `actions.js` 抽出 `normalizeText` / `addedCommentTexts` / `addedCommentEntries` / `commentTextMatches` / `matchAddedNestedReply`（行为逐字符等价）；`actions.js` import 并 re-export，旧导入不变；净 −57 行。
+- **统一 runner**（`F:\DSH\work\douyin-refactor\run-tests.mjs`）：跑 10 套并逐套核对期望计数，`TOTAL 517/517`；加新测试必须更新 `SUITES`。
+- **任务板 / 验收单模板**：`任务板.md`、`验收单模板.md`、`验收单-20261216-工程化.md`（v1）落入工作目录。
+- git：`0897555`（feat，真机验过 12-16）+ `7047ca0`（refactor，抽 comment-text）；tag `douyin-20261216-verified`。
+
 ## 未发布 — 2026-12-15/16：回复评论修复、删除评论、图文评论 cid
 
 - **回复评论修复**（`action=reply`）：统一 `normalizeCommentText` 比较（`[捂脸]` 表情占位 / emoji 不再导致 `comment-not-found`）；回复按钮按父评论 owner-scoped（`closest(comment-item)`）只点父自己的，不再 `not-unique`；回读改「新增 nested 条目」多重集差（不误认旧同文）；`/comment/list/` 监听前移到 goto 前；顶层 comment 仅图无正文仍 verified。
