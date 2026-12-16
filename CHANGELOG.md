@@ -13,6 +13,7 @@
 - **统一 runner**（`F:\DSH\work\douyin-refactor\run-tests.mjs`）：跑 11 套并逐套核对期望计数，`TOTAL 521/521`；加新测试必须更新 `SUITES`。
 - **补 write-core 回归测试**（T-20261216-07，test-verify 独立 PASS）：新增 `test-write-core.mjs` 4 条（comment/reply 的 duplicate 前置：拒绝对象原样返回、不取 page/不 begin；writeSession finally 里 `release()`/`browser.close()` 抛异常被静默、仍落 unknown 收据且 close 被调用）。该项只有测试、无插件源码改动。
 - **任务板 / 验收单模板**：`任务板.md`、`验收单模板.md`、`验收单-20261216-工程化.md`（v1）落入工作目录。
+- **真机只读 smoke（2026-12-17）**：用户重启两边（00:41–00:42）后，独立验证者 `smoke-verify` 按验收单 T-20261217-01 裁定 **PASS**：`status` cookie+DOM 双证据；`comments` on `7719811492639589605` → `ok:true, via:dom, cidConfidence:dom-anchor, got:4`（cid 互不相同）；note `7719752113038871827` 空评论 → `ok:true, got:0, stopReason:empty`。覆盖仅**只读**路径；like/favorite/comment/reply/delete 写路径真机**未复验**（靠逐行等价 + 离线 521/521）。新 tag `douyin-20261217-verified` @ `1ad0082`；旧 `douyin-20261216-verified` 保留 @ `0f10c0d`。
 - git：`0897555`（feat，真机验过 12-16）+ `7047ca0`（抽 comment-text）+ `0cef915`（page-helpers + toggles）+ `0f10c0d`（去 BOM/死代码）+ `63bb4e3`（write-core）+ `ef1e957`（comment-core）+ `eb9bd9b`（comment）+ `033d332`（reply）+ `e8256c1`（delete-comment）+ `c4f67dc`（facade 清理）+ docs（`2956834` / `bc8ab6f` / `3965559` / `df9978c` / `22b966b` / `4dd99b1` / `d16b417`）；tag `douyin-20261216-verified` 指向已验证的 `0f10c0d`（模块化重构待真机合批，暂不移动 tag）。
 
 ## 未发布 — 2026-12-15/16：回复评论修复、删除评论、图文评论 cid
