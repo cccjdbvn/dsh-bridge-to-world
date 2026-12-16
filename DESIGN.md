@@ -190,7 +190,7 @@ bridge-qq-napcat
 | `lib/qzone/` | QQ 空间：动态、评论、回复、签名、频率闸门 | `bridge-to-world-qzone.json` + 独立的 `bridge-to-world-qzone-usage.json` |
 | `lib/bilibili/` | B 站：登录（WBI 签名）、搜索、视频、字幕、评论草稿、音轨 | `bilibili/` |
 | `lib/browser/` | 一个常驻的有头 Edge（playwright-core + 独立 profile） | `bridge-to-world-browser/` |
-| `lib/douyin/` | 抖音：**目标解析（`target.js`）**、**page-evaluate 读取函数（`page-reads.js`）**、**登录/二维码辅助（`login-support.js`）**、登录态/二维码、单条观看、评论区翻页+楼中楼、站内搜索、互动消息、私信只读（`im.js`）、写动作（`actions.js` 入口 + `write-core.js` 共享写会话/导航/查重 + `comment-core.js` 评论/回复共用 UI 辅助 + `comment.js` 顶层发评论 + `reply.js` 回复评论 + `delete-comment.js` 删除评论 + `toggles.js` 点赞/收藏 + `publish.js` 发布 + `share.js`/`follow.js`/`dm-send.js` + `selfcheck.js` 自检 + `stats.js` 数据）、**用户主页 + 该作者其他作品（`author.js`，S-21）**、抽帧参数；写闸在 `gate.js` | `bridge-to-world-shots/` + `bridge-to-world-douyin/`（KILL/账本/收据/锁） |
+| `lib/douyin/` | 抖音：**目标解析（`target.js`）**、**page-evaluate 读取函数（`page-reads.js`）**、**登录/二维码辅助（`login-support.js`）、登录运行时（`login.js`）**、登录态/二维码、单条观看、评论区翻页+楼中楼、站内搜索、互动消息、私信只读（`im.js`）、写动作（`actions.js` 入口 + `write-core.js` 共享写会话/导航/查重 + `comment-core.js` 评论/回复共用 UI 辅助 + `comment.js` 顶层发评论 + `reply.js` 回复评论 + `delete-comment.js` 删除评论 + `toggles.js` 点赞/收藏 + `publish.js` 发布 + `share.js`/`follow.js`/`dm-send.js` + `selfcheck.js` 自检 + `stats.js` 数据）、**用户主页 + 该作者其他作品（`author.js`，S-21）**、抽帧参数；写闸在 `gate.js` | `bridge-to-world-shots/` + `bridge-to-world-douyin/`（KILL/账本/收据/锁） |
 | `lib/web/` | 网页阅读与搜索（RSS 主路 + 页面兜底） | 无状态 |
 | `lib/media/` | 抽帧、ffmpeg 转 wav、下载 | `bridge-to-world-shots/`、`bridge-to-world-audio/` |
 | `lib/whisper/` | 本地听写（faster-whisper + venv） | `whisper-models/`、`whisper-venv/` |
