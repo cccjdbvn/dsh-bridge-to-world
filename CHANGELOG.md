@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-## 未发布 — 2026-12-16 工程化 + 模块化：统一 runner、抽 comment-text / page-helpers / toggles / write-core / comment-core / comment / reply
+## 未发布 — 2026-12-16 工程化 + 模块化：统一 runner、抽 comment-text / page-helpers / toggles / write-core / comment-core / comment / reply / delete-comment
 
 - **抽纯函数**：`lib/douyin/comment-text.js` 从 `actions.js` 抽出 `normalizeText` / `addedCommentTexts` / `addedCommentEntries` / `commentTextMatches` / `matchAddedNestedReply`（行为逐字符等价）；`actions.js` import 并 re-export，旧导入不变；净 −57 行。
 - **抽页面 helper / 点赞收藏（模块化第二批，commit `0cef915` → `0f10c0d`）**：`lib/douyin/page-helpers.js`（25 个 page.evaluate 页内 helper，只吃 args、自足）、`lib/douyin/toggles.js`（like/favorite 整块 + toggleOnce/locateStatButton/readToggleState/clearOverlay + 数字证据纯函数；`createToggleActions(deps)` 注入 9 个依赖）。`actions.js` 保留全部旧导出 re-export，行为逐行等价。
@@ -8,10 +8,11 @@
 - **抽评论 UI 共享层（模块化第四批，commit `ef1e957`）**：新增 `lib/douyin/comment-core.js`（`createCommentCore({ keepAlive, findUnique, clickOnce })`，并导出 `commentImageDiagnostics`），搬出 `probeCommentPanel` / `openCommentArea` / `openNoteCommentArea` / `activateNoteInput` / `readNoteEditor` / `typeIntoNoteEditor` / `locateNoteSend` / `probeSecondVerify` / `readCommentTexts` / `readCommentEntries` / `stageCommentImage` / `typeInto` / `commentImageDiagnostics` 共 13 块；comment / reply / delete-comment 与 `sendNoteComment` / `sendNoteReply` / `findOwnReplyControl` 暂留 actions.js。39 个静态导出不变；离线 521/521，独立验证者 `comment-core-verify` 逐块等价审计 + 变异验证 PASS（2026-12-16）；真机待合批。
 - **抽 comment 功能模块（模块化第五批，commit `eb9bd9b`）**：新增 `lib/douyin/comment.js`（`createCommentActions(deps)` 返回 `{ comment }`，私有 `sendNoteComment`），搬出顶层发评论（含图文 note 评论路径）；19 个 deps 由 actions 注入；`reply` / `sendNoteReply` / `findOwnReplyControl` / `deleteComment` 留 actions.js；39 个静态导出与返回 5 keys 不变；离线 521/521，独立验证者 `comment-verify` 逐块等价 + 变异 PASS（2026-12-16）；真机待合批。
 - **抽 reply 功能模块（模块化第六批，commit `033d332`）**：新增 `lib/douyin/reply.js`（`createReplyActions(deps)` 返回 `{ reply }`，私有 `sendNoteReply` / `findOwnReplyControl`），搬出回复评论（含图文 note strict 回复态）；19 个 deps 由 actions 注入；`deleteComment` 留 actions.js；39 个静态导出与返回 5 keys 不变；离线 521/521，独立验证者 `reply-verify` 逐块等价 + 2 项变异 PASS（2026-12-16）；真机待合批。
+- **抽 delete-comment 功能模块（模块化第七批，commit `e8256c1`）**：新增 `lib/douyin/delete-comment.js`（`createDeleteCommentActions(deps)` 返回 `{ deleteComment }`，搬出删除评论整块含内部 helper；8 个 deps 由 actions 注入：resolveTarget/writeSession/openVideoPage/gateAfterNav/keepAlive/findUnique/clickOnce/logger）；`actions.js` 降到 214 行（只剩 facade/接线）；39 个静态导出与返回 5 keys 不变；独立验证者 `delete-verify-2` 逐字节等价 + 2 项变异 PASS（第一验证者 TRANSPORT 失败后由新上下文重做，2026-12-17）；离线 521/521，真机待合批。
 - **统一 runner**（`F:\DSH\work\douyin-refactor\run-tests.mjs`）：跑 11 套并逐套核对期望计数，`TOTAL 521/521`；加新测试必须更新 `SUITES`。
 - **补 write-core 回归测试**（T-20261216-07，test-verify 独立 PASS）：新增 `test-write-core.mjs` 4 条（comment/reply 的 duplicate 前置：拒绝对象原样返回、不取 page/不 begin；writeSession finally 里 `release()`/`browser.close()` 抛异常被静默、仍落 unknown 收据且 close 被调用）。该项只有测试、无插件源码改动。
 - **任务板 / 验收单模板**：`任务板.md`、`验收单模板.md`、`验收单-20261216-工程化.md`（v1）落入工作目录。
-- git：`0897555`（feat，真机验过 12-16）+ `7047ca0`（抽 comment-text）+ `0cef915`（page-helpers + toggles）+ `0f10c0d`（去 BOM/死代码）+ `63bb4e3`（write-core）+ `ef1e957`（comment-core）+ `eb9bd9b`（comment）+ `033d332`（reply）+ `2956834` / `bc8ab6f` / `3965559` / `df9978c` / `22b966b`（docs）；tag `douyin-20261216-verified` 指向已验证的 `0f10c0d`（模块化重构待真机合批，暂不移动 tag）。
+- git：`0897555`（feat，真机验过 12-16）+ `7047ca0`（抽 comment-text）+ `0cef915`（page-helpers + toggles）+ `0f10c0d`（去 BOM/死代码）+ `63bb4e3`（write-core）+ `ef1e957`（comment-core）+ `eb9bd9b`（comment）+ `033d332`（reply）+ `e8256c1`（delete-comment）+ `2956834` / `bc8ab6f` / `3965559` / `df9978c` / `22b966b` / `4dd99b1`（docs）；tag `douyin-20261216-verified` 指向已验证的 `0f10c0d`（模块化重构待真机合批，暂不移动 tag）。
 
 ## 未发布 — 2026-12-15/16：回复评论修复、删除评论、图文评论 cid
 
