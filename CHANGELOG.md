@@ -1,11 +1,13 @@
 # 更新日志 / Changelog
 
-## 未发布 — 2026-12-16 工程化：统一 runner、抽 comment-text、任务板
+## 未发布 — 2026-12-16 工程化 + 模块化：统一 runner、抽 comment-text / page-helpers / toggles / write-core
 
 - **抽纯函数**：`lib/douyin/comment-text.js` 从 `actions.js` 抽出 `normalizeText` / `addedCommentTexts` / `addedCommentEntries` / `commentTextMatches` / `matchAddedNestedReply`（行为逐字符等价）；`actions.js` import 并 re-export，旧导入不变；净 −57 行。
+- **抽页面 helper / 点赞收藏（模块化第二批，commit `0cef915` → `0f10c0d`）**：`lib/douyin/page-helpers.js`（25 个 page.evaluate 页内 helper，只吃 args、自足）、`lib/douyin/toggles.js`（like/favorite 整块 + toggleOnce/locateStatButton/readToggleState/clearOverlay + 数字证据纯函数；`createToggleActions(deps)` 注入 9 个依赖）。`actions.js` 保留全部旧导出 re-export，行为逐行等价。
+- **抽共享写核心（模块化第三批，commit `63bb4e3`）**：新增 `lib/douyin/write-core.js`，搬出 `landedOnTarget` / `clamp` / keepAlive 构造 / `dumpShot` / `findUnique` / `clickOnce` / `writeSession` / `openVideoPage` / `gateAfterNav` / `resolveTargets`，`createWriteCore(deps)` 由 `createDouyinActions` 注入 browser / gate / shotsDir / logger / guard / resolveTarget / keepAlive。`clamp` 从 toggles.js 迁入并在 toggles 保留 re-export；`landedOnTarget` 仍在 actions.js re-export；依赖单向无环。离线 517/517，独立验证者 `modular-verify` 逐行等价审计 + 变异验证 PASS（2026-12-16）；真机 smoke 与下一批合批（本 commit 尚未真机验）。
 - **统一 runner**（`F:\DSH\work\douyin-refactor\run-tests.mjs`）：跑 10 套并逐套核对期望计数，`TOTAL 517/517`；加新测试必须更新 `SUITES`。
 - **任务板 / 验收单模板**：`任务板.md`、`验收单模板.md`、`验收单-20261216-工程化.md`（v1）落入工作目录。
-- git：`0897555`（feat，真机验过 12-16）+ `7047ca0`（refactor，抽 comment-text）；tag `douyin-20261216-verified`。
+- git：`0897555`（feat，真机验过 12-16）+ `7047ca0`（抽 comment-text）+ `0cef915`（page-helpers + toggles）+ `0f10c0d`（去 BOM/死代码）+ `63bb4e3`（write-core）；tag `douyin-20261216-verified` 指向已验证的 `0f10c0d`（write-core 待真机合批，暂不移动 tag）。
 
 ## 未发布 — 2026-12-15/16：回复评论修复、删除评论、图文评论 cid
 

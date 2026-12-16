@@ -377,19 +377,26 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 |---|---|---|
 | `status` | 查登录态：cookie + 页面双证据 | 只读；没登录时 `ok:false`、`loggedIn:false` |
 | `login` | 出登录二维码并放到桌面、自动打开；出码当刻就把二维码发到主人 QQ 私聊（`douyinLoginQrToQQ` 默认 `true`，显式 `false` 才只留桌面） | 二维码约 2 分钟有效；发送失败不影响出码与等扫码，`qrDelivery` 写明成功/失败/跳过；没配 `ownerIds` 返回 `no-owner`（不发群） |
+| `logout` | 退出抖音：只清本机 `douyin.com` 域的 cookie 并重新加载首页 | 其他网站不受影响；之后要重新扫码 |
+| `selfcheck` | 抖音诊断自检：逐项探针 edge/login/frames/whisper/ffmpeg，给 `ok\|missing\|not-installed\|blocked\|needs-browser` + 人话建议 | 默认**不启动浏览器**（login 报 `needs-browser`）；只有显式 `dry:false` 才启动浏览器查登录态并跑搜索探针；不打开观看、不发消息 |
 | `watch` | 打开一条抖音作品，**自动识别视频 / 图文 / 纯文字**并按类型返回：视频读标题/作者/发布时间/评论/1 张画面；图文读正文 + 作者/时间 + 作品图片（`images`）+ 评论 + 1 张画面；纯文字读正文 + 1 张画面 | 返回体的 `type`（`video`/`image`/`text`/`unknown`）、`typeLabel`、`typeEvidence` 说明判据；**短链（`v.douyin.com/…`）可直接贴**，先跟一次 HTTP 重定向再判类型；评论**最多 12 条文字**，只有 1 帧画面；`audio:true` 只对视频抓 **600 秒**音轨做听写（回报**实际录到**的秒数），图文/纯文字会回 `audioSkipped`；图文图片最多前 20 张（`imageCount`/`imagesTruncated` 如实标），`saveImages:true` 才下载到本机（默认只给 url，单张失败进 `imageErrors`） |
+| `detail` | 读单条作品的结构化详情：点赞/评论/收藏/分享数、时长、播放直链、`authorSecUid` | 接口优先、DOM 兜底；缺的字段给 `null`，不编 |
 | `comments` | 评论区：`off` / `page`（只读首屏）/ `all`（滚动加载到 `commentLimit` 或预算耗尽），可 `expandReplies` 展开楼中楼 | 有 `budgetMs` 上限；接口拿不到时走 DOM（`via:'dom'`）：图文 note 评论是 SSR，cid 来自每条评论自己的 `#tooltip_<cid>` 锚点、标 `cidConfidence:'dom-anchor'`；确实 0 条时返回 `ok:true, got:0, stopReason:'empty', empty:true, emptyEvidence`；拿不到 cid 才标 `'none'` |
 | `search` | 站内关键词搜索（读页面自己的响应，不拼签名） | 接口被拦时退回读页面卡片（`via:'dom'`），可能不全 |
 | `author` / `profile` | 读某个用户的主页资料（昵称/抖音号/简介/粉丝/获赞/作品数）**并列出该作者的其他作品**：`user`（主页链接或裸 `sec_uid`，与 `secUid`/`userUrl` 等同）直给，或 `url`/`awemeId` 从一条视频反推作者 | 参数 `limit`（1–60，默认 20）、`scrolls`（0–30，默认 10）、`budgetMs`（5000–120000，默认 45000）、`authorWorks`（默认 `true`，`false` 只读资料、不滚主页）、`withCover`（默认 `false`，只给前 3 条截封面）；返回体**每条路径**（含失败）都带 `covered`/`more`/`partial`/`stopReason`，`more:true` 时**别说「看了全部作品」**；只走 `view` 档：**不占日额度、不落收据**，但受 KILL 与动作锁约束；反推前先校验页面真的停在目标视频上，不是就 `wrong-page`、**不取作者卡** |
+| `follow` | 关注某个抖音用户（`user` 主页链接或 sec_uid，或 `url`/`awemeId` 从视频作者反推）；`undo:true` 取关 | 写闸 `follow` 档默认 30/日、30 秒间隔；只点一次；按钮文案/状态真的翻转才算 `verified` |
 | `notices` | 互动消息：谁评论我 / @我 / 回复我 / 关注 / 点赞 | 只读；**绝不把通知标已读**；只给列表，点进去看评论是 `comments` 的活 |
 | `dm` | 抖音**私信**：`list` 列会话（含未读角标）/ `read` 读指定会话 / `all` 逐个读 | 只读：不发消息、不主动标已读、不落盘、不转发；**点开会话会让平台把那条未读清掉**，所以默认只 `list` |
+| `dm-send` | 给某个抖音私信会话发一条文字（`thread` 会话昵称，默认精确全名；`text` 正文） | 这张网页私信没有「回复某条消息」入口，不能引用；写闸 `dm` 档默认 10/日、30 秒间隔；失败不重试；只有回读到「新增的匹配消息」才算 `verified` |
+| `data` | 主动查抖音创作者中心「数据总览」的按日数据（`date` 或 `fromDate`/`toDate`，默认最近 7 天） | 只读；只主动查，不做定时器/轮询/推送；返回页面真实字段，每日 `favoriteCount` 给 `null`；`works` 是范围内按发布时间筛的作品累计指标（含真实的 `favoriteCount`） |
 | `frames` | 默认前/中/后三帧，画面附进这一轮 | 每帧另带一段文字描述；超时返回已截到的帧（`partial:true`） |
 | `frame` | 主动抽帧：`at` 一个时间点，或 `from`/`to` 一段区间（每秒最多一帧，最多 6 张） | 同 B 站算法 |
 | `like` | 点赞一条视频，`undo:true` 取消点赞 | **直接执行、不追问确认**；先读 `data-e2e-state`/`aria-pressed`，已经是目标态就 `already:true` 不重复点；`urls` 可一次多条（≤`douyinBatchMax`） |
-| `comment` | 发一条评论，`dry:true` 只填进输入框不发送 | 正文 ≤200 字；点一次发送后**回读评论区**，读不到自己的评论就记 `unknown` 且**不重发** |
-| `reply` | 回复某一条评论（必须 `cid` + `parentText`） | 确认不了「回复态」就**不输入不发送**（否则会变成新的顶层评论）；`allowIndex:true` 才允许按序号落点并标 `risky` |
+| `comment` | 发一条评论，`dry:true` 只填进输入框不发送；`imagePath`/`imagePaths` 可带一张本机图 | 正文 ≤200 字；点一次发送后**回读评论区**，读不到自己的评论就记 `unknown` 且**不重发**；图片 accept 经真机确认（`.png,.webp,.jpeg,.pjpeg,.bmp,.jpg`），input 不支持 multiple → 只收 1 张 |
+| `reply` | 回复某一条评论（必须 `cid` + `parentText`）；同样可带一张本机图 | 确认不了「回复态」就**不输入不发送**（否则会变成新的顶层评论）；`allowIndex:true` 才允许按序号落点并标 `risky` |
 | `delete-comment` | 删一条评论/回复：`url` + `cid`（要删的那条自己的 cid）必填，可选 `expectText`、`dry` | 只允许「自己发的评论」或「自己作品下别人的评论」；scope 服务端按 uid 算（`own-comment` / `others-comment-on-own-work`），其余 `not-allowed`；不可逆、一次一条；回读确认目标 cid 消失 + 其它评论都在；`commentDelete` 池默认 10/日、30s、幂等键唯一 |
 | `favorite` | 收藏一条视频，`undo:true` 取消收藏 | 与 `like` 同一套「判态 → 点一次 → 回读」；弹收藏夹选择框时用默认收藏夹，不替你挑 |
+| `share` | 把视频卡分享到抖音私信（`to`=好友精确昵称，必须在 `douyinShareAllowlist` 允许名单里） | 写闸 `share` 档默认 10/日、60 秒间隔；失败不重试 |
 | `publish` | 发布作品：`videoPath`（本机绝对路径）+ `title`，可 `desc`/`topics`/`coverPath`/`who`/`declare` | **点下发布不可撤销**；先本地预检（路径/后缀/大小/时长/标题字数），再走日额度 3 条 + 幂等键（同文件同日只发一次）；封面失败退回平台默认；找不到「内容由AI生成」声明入口**就不发** |
 | `ledger` | 查抖音**写闸**的 KILL 状态、额度与最近收据 | 读本地文件，不需要浏览器 |
 
@@ -407,7 +414,7 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
   写清下一步该做什么，**不重试、不刷新、不换 profile、也不会把那个故意藏在屏幕外的窗口弹出来**。
   验证码这一步没法自动化，只能人工处理。
 
-写动作（点赞 / 发评论 / 回复评论 / 删除评论 / 收藏 / 发布作品）**已经开放，而且是直接执行、不设人工确认**（用户要求
+写动作（点赞 / 发评论 / 回复评论 / 删除评论 / 收藏 / 发布作品 / 分享视频卡 / 发私信 / 关注取关）**已经开放，而且是直接执行、不设人工确认**（用户要求
 「全部直接发，不用问我」），所以安全靠写闸的四道护栏：
 
 - 状态在 `$DSH_HOME/bridge-to-world-douyin/`：`KILL`（存在即全停）、`ledger.json`（日额度）、`receipts.jsonl`（收据）、`lock`（动作锁）。
@@ -636,6 +643,7 @@ QQ 侧没有人能点击“同意”，因此：
   独立 profile 在 `$DSH_HOME/bridge-to-world-browser`。Edge 127+ 的 cookie 应用绑定加密让“复制用户 profile”
   不可行，所以 B 站 / 抖音的登录要在这个专用 profile 里各扫一次。
 - **抖音命中登录墙/验证码就停手**：返回 `need-login` 或 `need-verify` 并说明下一步；不重试、不刷新、不换 profile，也不把屏幕外那个窗口弹出来（滑块只能人工过）。`login` 出的二维码会自动发到 QQ 私聊主人号。
+- **抖音已知限制**（2026-12-16，交接）：嵌套 depth1 回复可能 `cid-mismatch`（`findCommentByCidInPage` 会先命中父条）；图文 note 不支持 `delete-comment`（删除依赖 `/comment/list/` API，note 是 SSR）；`sendNoteComment` 不清残留回复态，可能发成回复；回复正文纯表情/纯标点归一 key 为空时只能报 `unknown`（fail closed，不重发）；评论/回复可能触发抖音短信二次验证——停下让用户处理。
 - **B 站抽帧可能碰到试看/登录限制**：画面左下角出现「登录 免费看高清视频 试看30秒」这类水印时，
   说明当前账号对这个视频没有完整权限；`frames` 会如实返回没截到的部分，不补帧、不猜。
 - **一次最多送 6 张图**：图比文字贵得多，主动抽帧也因此限制在最多 6 帧。要更细就分几次点名，
