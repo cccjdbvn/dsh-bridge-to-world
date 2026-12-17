@@ -44,6 +44,9 @@ dsh plugin --profile web add github:cccjdbvn/dsh-bridge-to-world
 - **图片可见**：图片先落盘缓存。唤醒时由多模态模型写成文字。文字填回图片原来的位置。
 - **表情包**：群友发的图可以登记成表情包，之后按情绪或哈希再发出去。登记过的图不再调用多模态模型。
   详见[表情包](#表情包)。
+- **QQ 申请 / 联系人 / 消息历史**：好友/群申请到达时通知目标会话（不自动同意/拒绝、不自动发消息），
+  由她显式调 `bridge-qq-contact` 处理（四类申请 + 删好友 + 改备注 + 改头像，全部先过 QQ 写闸）；
+  `bridge-qq-history` 只读白名单内会话的历史消息。详见 [QQ 好友/群申请、联系人与消息历史](#qq-好友群申请联系人与消息历史)。
 - **设置界面卡片已移除**（2026-12-14）：`package.json` 去掉了 `dsh.client`，设置界面不再显示「世界桥」卡片；
   宿主工具、配置文件与 `/api/bridge-to-world/*` 路由照常。恢复：把 `dsh.client` 声明加回 `package.json`，重启 DSH 并刷新页面。
 - **NapCat 自助托管**：插件可以按需下载、校验、解包、写配置、启停 NapCat。
@@ -439,6 +442,65 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 - 写操作有最小间隔（默认 60 秒）和每小时上限（默认 10 条）；签名每天只能改一次。
 - 平台回执只说明「收下了」，不等于对方看到；要核对就 `verify` 读回。
 
+### QQ 好友/群申请、联系人与消息历史
+
+**消息历史** `bridge-qq-history`（只读）：
+
+- `groupId` 与 `userId` 二选一；`count` 1–50（默认 20）；可选 `messageSeq` 从某条消息往前翻。
+- 允许范围：群 = `groupWhitelist ∪ alwaysWakeGroups ∪ nicknameWakeGroups`；
+  私聊 = `whitelist ∪ ownerIds ∪ alwaysWakeIds`。范围外返回 `not-allowed`，**一次 OneBot 都不调**。
+- 调 `get_group_msg_history` / `get_friend_msg_history`；返回
+  `messages[{sender, userId, time, timeIso, messageId, text}]`（发送者、时间、message id、正文或非文本占位符）。
+  单条正文最多 500 字符、整份正文最多 6000 字符；超了截断并如实标 `truncated` / `omitted`。
+- 只读：不调任何写 action，不改桥状态、收据、额度。
+
+**好友/群申请**：
+
+- OneBot `post_type='request'`（`request_type` = `friend` / `group`）到达时，给目标会话发一条**通知**
+  （含申请类型、来源 QQ / 群、附言、`flag`）。不走普通消息白名单 —— 申请人通常不在名单里。
+- 通知**只是通知**：不自动同意/拒绝、不改 `lastDestination` / `lastMessageId`、不自动向 QQ 发任何消息；
+  会话闸门认得出这条通知（正文以 `[QQ 申请]` 开头），**不会把这一轮当成 QQ 唤醒的轮**（带 `[QQ]` 块也不会出站）。
+- 处理用 `bridge-qq-contact`：`approve-friend` / `reject-friend` / `approve-group` / `reject-group`。
+  `flag` 必填且必须原样用事件里的值（不能猜、不能空）；`approve-friend` 可带 `remark`（可带 `userId` 便于回读）；
+  `reject-group` 可带 `reason`（`set_friend_add_request` 没有 `reason` 字段，`reject-friend` 不硬塞）。
+
+**联系人管理** `bridge-qq-contact`：
+
+| action | 必填 | 底层 OneBot action | 回读 / verified |
+|---|---|---|---|
+| `approve-friend` | `flag` | `set_friend_add_request`（approve:true，可带 remark） | 给了 `userId` 就用 `get_friend_list` 确认有此人；没给如实 `verified:false` |
+| `reject-friend` | `flag` | `set_friend_add_request`（approve:false） | 没有可靠回读 → `verified:false` |
+| `approve-group` | `flag` | `set_group_add_request`（approve:true） | 没有可靠回读 → `verified:false` |
+| `reject-group` | `flag` | `set_group_add_request`（approve:false，可带 reason） | 没有可靠回读 → `verified:false` |
+| `delete-friend` | 纯数字 `userId` | `delete_friend`（user_id） | `get_friend_list` 确认目标已不在列表才算 `verified:true`；`ownerIds` 里的号一律 `owner-protected` |
+| `set-remark` | `userId` + 非空 `remark` | `set_friend_remark` | `get_friend_list` 回读备注相符才算 `verified:true` |
+| `set-avatar` | `file` | `set_qq_avatar` | 没有可靠回读 → `verified:false`（不谎报） |
+
+- `set-avatar` 的 `file` 只允许 `F:\DSH\work` 或 `F:\download` 下**存在的本地文件**（不能是目录），
+  或 `http(s)://` URL；`base64://` / `file://` / 相对路径 / 越界目录一律 `bad-file`。
+- 失败或结果不明的响应 `ok:false`（`onebot-failed` / `unknown` / `unverified` / `readback-failed` / `delete-refused`），
+  不会当成功；`verified` 只在实际回读通过时才为 `true`。
+
+**QQ 写闸**（7 类写都走它；与抖音写闸分开，不动抖音语义）：
+
+- KILL 文件：`$DSH_HOME/bridge-to-world-qq/KILL`，**只要存在就全停**（内容坏了也停），而且**最先判** ——
+  被拒时不占锁、不记账、零 OneBot 写调用。
+- 分池日额度 + 最小间隔（`0 = 不限`；按 Asia/Shanghai 自然日）：
+
+| 池 | 动作 | 额度键 / 默认 | 间隔键 / 默认 |
+|---|---|---|---|
+| `request` | 四类好友/群申请处理（合计一池） | `qqRequestPerDay` 20 | `qqRequestMinGapSec` 5 |
+| `friendDelete` | 删除好友 | `qqFriendDeletePerDay` 5 | `qqFriendDeleteMinGapSec` 60 |
+| `remark` | 改好友备注 | `qqRemarkPerDay` 30 | `qqRemarkMinGapSec` 5 |
+| `avatar` | 改 QQ 头像 | `qqAvatarPerDay` 2 | `qqAvatarMinGapSec` 600 |
+
+- 全局动作锁（一次只做一个 QQ 写；进程内 + 跨进程 lock 文件）。
+- 收据 `receipts.jsonl`：**同一个键无论上次是 ok / failed / unknown 都不重放**（`duplicate` / `receipt-failed` /
+  `receipt-unknown`）；一次调用只点一次，失败不自动重试。
+- `action='ledger'` 查写闸状态（caps / kill / used / 最近收据）；带 `reset` 只清该键**最近一条 failed/unknown**
+  收据（成功收据不可删，也没有「清空全部」）。
+- 状态目录：`$DSH_HOME/bridge-to-world-qq/`（`KILL` / `ledger.json` / `receipts.jsonl` / `lock`）。
+
 ### 看图、听写与音频分析
 
 | 工具 | 作用 |
@@ -535,6 +597,10 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 | `qzoneAllowAllTargets` | `false` | 允许读写任意好友的空间；关着时只允许自己、白名单和主人号 |
 | `qzoneMinGapSec` | `60` | 空间写操作（评论 / 回复 / 签名）的最小间隔 |
 | `qzoneCommentPerHour` | `10` | 空间写操作每小时上限；签名另有每天 1 次的硬限制 |
+| `qqRequestPerDay` / `qqRequestMinGapSec` | `20` / `5` | QQ 好友/群申请处理（同意/拒绝合计）的日额度与最小间隔；`0 = 不限` |
+| `qqFriendDeletePerDay` / `qqFriendDeleteMinGapSec` | `5` / `60` | QQ 删好友的日额度与最小间隔；`0 = 不限` |
+| `qqRemarkPerDay` / `qqRemarkMinGapSec` | `30` / `5` | QQ 改好友备注的日额度与最小间隔；`0 = 不限` |
+| `qqAvatarPerDay` / `qqAvatarMinGapSec` | `2` / `600` | QQ 改头像的日额度与最小间隔；`0 = 不限` |
 
 这些值优先从设置界面 / `settings.yaml` 取，未设置时回落到 `cordis.patch.yml` 里的 composition base。
 
@@ -610,6 +676,8 @@ QQ 侧没有人能点击“同意”，因此：
 | `bridge-qq-sticker` | 始终 | 表情包：`list` / `save` / `send`。图片以 base64 出站，与 `bridge-qq-send` 共用来源闸门，见[表情包](#表情包) |
 | `bridge-qq-listen` | 始终 | 会话跟随窗口的开启与关闭。这是产品的使用方式，不是调试工具 |
 | `bridge-qq-napcat` | 始终 | NapCat 自助托管（下载 / 配置 / 启停） |
+| `bridge-qq-history` | 始终 | QQ 消息历史（只读）：白名单内群/私聊的最近消息，`count` 1–50，可选 `messageSeq`；范围外 `not-allowed` 且不调 OneBot |
+| `bridge-qq-contact` | 始终 | QQ 好友/群申请处理（`approve/reject-friend/group`）+ 联系人管理（`delete-friend` / `set-remark` / `set-avatar`）+ `ledger`；7 类写全部先过 QQ 写闸 |
 | `bridge-web-read` | `webEnabled` | 打开一个具体网页，返回渲染后的标题 / 简介 / 正文 / 链接 |
 | `bridge-web-search` | `webEnabled` | 必应 RSS 搜索，返回候选链接与摘要 |
 | `bridge-bilibili` | `bilibiliEnabled` | B 站：登录 / 搜索 / 推荐 / 视频 / 评论 / 字幕 / 草稿 / 听写 / 抽帧 |
@@ -643,6 +711,7 @@ QQ 侧没有人能点击“同意”，因此：
   独立 profile 在 `$DSH_HOME/bridge-to-world-browser`。Edge 127+ 的 cookie 应用绑定加密让“复制用户 profile”
   不可行，所以 B 站 / 抖音的登录要在这个专用 profile 里各扫一次。
 - **抖音命中登录墙/验证码就停手**：返回 `need-login` 或 `need-verify` 并说明下一步；不重试、不刷新、不换 profile，也不把屏幕外那个窗口弹出来（滑块只能人工过）。`login` 出的二维码会自动发到 QQ 私聊主人号。
+- **QQ 侧新写动作只过了离线验证**（T-20261217-13）：好友/群申请处理、删好友、改备注、改头像走 QQ 写闸，但**真机写还没验**（没有用户点名的测试目标）；`bridge-qq-history` 的真机只读也待用户重启后另排。KILL 文件一写就能停掉所有 QQ 写。
 - **抖音已知限制**（2026-12-16，交接）：嵌套 depth1 回复可能 `cid-mismatch`（`findCommentByCidInPage` 会先命中父条）；图文 note 不支持 `delete-comment`（删除依赖 `/comment/list/` API，note 是 SSR）；`sendNoteComment` 不清残留回复态，可能发成回复；回复正文纯表情/纯标点归一 key 为空时只能报 `unknown`（fail closed，不重发）；评论/回复可能触发抖音短信二次验证——停下让用户处理。
 - **B 站抽帧可能碰到试看/登录限制**：画面左下角出现「登录 免费看高清视频 试看30秒」这类水印时，
   说明当前账号对这个视频没有完整权限；`frames` 会如实返回没截到的部分，不补帧、不猜。
@@ -670,11 +739,11 @@ node test-stickers.mjs  # 表情包登记表：哈希 / 读写 / 查找 / 原子
 
 ### 抖音改造测试（外部工作目录）
 
-`F:\DSH\work\douyin-refactor\run-tests.mjs` 是统一 runner：跑 11 套、逐套核对期望计数（128/151/26/44/41/31/13/53/24/14/4，共 **529**）。在任意目录：
+`F:\DSH\work\douyin-refactor\run-tests.mjs` 是统一 runner：跑 14 套、逐套核对期望计数（128/151/26/44/41/31/13/53/24/14/4/14/11/43，共 **597**）。在任意目录：
 
 ```powershell
 node F:\DSH\work\douyin-refactor\run-tests.mjs
-# → TOTAL 529/529 · 失败套数=0
+# → TOTAL 597/597 · 失败套数=0
 ```
 
 新增测试要同时更新 runner 的 `SUITES` 和 `交接.md`；**不要**手抄数字到多处文档。这些测试文件不在插件包内（在 `douyin-refactor\`）。

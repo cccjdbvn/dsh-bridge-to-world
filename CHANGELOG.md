@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-17 QQ 好友/群申请、联系人管理与消息历史（T-20261217-13；离线自测绿，待独立验证）
+
+- **新增 `lib/qq/**`（QQ 专用模块；index.js 只接线）**：`request.js`（`mapOneBotRequest` / `renderQQRequestNotice` / `QQ_REQUEST_NOTICE_PREFIX`）、`history.js`（`createQQHistory` + 格式化/有界化）、`contact.js`（`createQQContact` + 头像来源校验）、`gate.js`（`createQQGate`，与抖音写闸分开）。
+- **新工具 `bridge-qq-history`（只读）**：`groupId` / `userId` 二选一、`count` 1–50（默认 20）、可选 `messageSeq`；群只允许 `groupWhitelist ∪ alwaysWakeGroups ∪ nicknameWakeGroups`，私聊只允许 `whitelist ∪ ownerIds ∪ alwaysWakeIds`，范围外 `not-allowed` 且零 OneBot 调用；调 `get_group_msg_history` / `get_friend_msg_history`；返回可读消息（sender / time / messageId / text + 非文本占位符），单条 500 字、总量 6000 字上限，超了标 `truncated` / `omitted`；不调写 action、不改状态/收据/额度。
+- **好友/群申请通知**：OneBot `post_type='request'`（friend/group）到达时通知目标会话（类型/来源/附言/`flag`），**不走普通消息白名单**；**不自动同意/拒绝、不改 `lastDestination`/`lastMessageId`、不标 QQ 来源、不自动出站**。会话闸门用 `lastRequestNoticeId` + 正文前缀 `[QQ 申请]` 认出通知不是 QQ 入站（否则 `plugin:<包名>` source 会把这一轮误判成 QQ 唤醒轮）。
+- **新工具 `bridge-qq-contact`**：`approve-friend` / `reject-friend` / `approve-group` / `reject-group`（`flag` 必填非空；approve-friend 可带 remark；reject-group 可带 reason；reject-friend 的 `set_friend_add_request` 无 reason 字段，返回 `reasonIgnored:true`）、`delete-friend`（纯数字 userId；`ownerIds` 一律 `owner-protected`；`delete_friend` + `get_friend_list` 回读确认消失才算 verified）、`set-remark`（userId+remark；`set_friend_remark` + 回读备注相符才 verified）、`set-avatar`（`file` 仅 `F:\DSH\work` / `F:\download` 下存在的本地文件或 http(s):// URL；`set_qq_avatar`；无可靠回读 → `verified:false`）、`ledger`（caps/kill/最近收据；`reset` 只清该键最近一条 failed/unknown，成功收据不可删）。
+- **QQ 写闸**：KILL `$DSH_HOME/bridge-to-world-qq/KILL`（**存在即拒、最先判**；内容坏了也停）；分池日额度 + 最小间隔（`0 = 不限`）：`qqRequestPerDay` 20 / `qqRequestMinGapSec` 5（四类申请共一池）、`qqFriendDeletePerDay` 5 / `qqFriendDeleteMinGapSec` 60、`qqRemarkPerDay` 30 / `qqRemarkMinGapSec` 5、`qqAvatarPerDay` 2 / `qqAvatarMinGapSec` 600；8 个设置键同时进 `Config` 与 `BridgeSettings`（都有 description）；全局动作锁（进程内 + lock 文件）；收据幂等（同键 ok/failed/unknown 都不重放）；只点一次、失败不重试；被拒时零 OneBot 写调用。**不改抖音写闸既有语义。**
+- **测试**：新增 `douyin-refactor/test-qq-history.mjs`（14）、`test-qq-gate.mjs`（11）、`test-qq-contact.mjs`（43，含 apply + 假 WebSocket/假 agent 的 request 通知与工具接线）；`run-tests.mjs` 14 套 **597/597**；`test-load.mjs` 工具数 21→23（+bridge-qq-history / bridge-qq-contact）。既有 11 套保持全绿。
+- **真机**：本批只做离线（假 transport）；QQ 写（申请处理/删好友/备注/头像）与历史真机读**都未验**，待用户点名目标 / 重启后另排。旧 QQ 测试（test-smoke 等）本任务前已红，未修。
+
 ## 未发布 — 2026-12-16 工程化 + 模块化：统一 runner、抽 comment-text / page-helpers / toggles / write-core / comment-core / comment / reply / delete-comment
 
 - **抽纯函数**：`lib/douyin/comment-text.js` 从 `actions.js` 抽出 `normalizeText` / `addedCommentTexts` / `addedCommentEntries` / `commentTextMatches` / `matchAddedNestedReply`（行为逐字符等价）；`actions.js` import 并 re-export，旧导入不变；净 −57 行。

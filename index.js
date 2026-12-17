@@ -30,6 +30,10 @@ import { validateDmOptions } from './lib/douyin/im.js'
 import { createDouyinActions } from './lib/douyin/actions.js'
 import { createDouyinPublish } from './lib/douyin/publish.js'
 import { createDouyinGate } from './lib/douyin/gate.js'
+import { createQQGate } from './lib/qq/gate.js'
+import { createQQHistory } from './lib/qq/history.js'
+import { createQQContact, QQ_CONTACT_ACTIONS } from './lib/qq/contact.js'
+import { mapOneBotRequest, renderQQRequestNotice, QQ_REQUEST_NOTICE_PREFIX } from './lib/qq/request.js'
 import { createDouyinAuthor } from './lib/douyin/author.js'
 import { createDouyinShare } from './lib/douyin/share.js'
 import { createDouyinDmSend } from './lib/douyin/dm-send.js'
@@ -214,6 +218,16 @@ export const Config = Schema.object({
   qzoneAllowAllTargets: Schema.boolean().default(false).description('允许读写任意好友的空间；关着时只允许自己、白名单和主人号。'),
   qzoneMinGapSec: Schema.number().default(60).description('空间写操作（评论/回复/签名）的最小间隔秒数，默认 60。'),
   qzoneCommentPerHour: Schema.number().default(10).description('空间写操作每小时上限，默认 10 条；签名另有每天 1 次的硬限制。'),
+  // ── QQ 申请/联系人 + QQ 写闸（T-20261217-13）──────────────────────────────
+  // KILL 文件在 $DSH_HOME/bridge-to-world-qq/KILL；下列额度 0 = 不限。
+  qqRequestPerDay: Schema.number().default(20).description('QQ 好友/群申请处理（同意/拒绝合计）每天最多几次（0 = 不限；要停用请用 KILL 文件）。'),
+  qqRequestMinGapSec: Schema.number().default(5).description('QQ 两次好友/群申请处理之间最短隔多少秒（默认 5；0 = 不限制）。'),
+  qqFriendDeletePerDay: Schema.number().default(5).description('QQ 每天最多删除几个好友（0 = 不限；要停用请用 KILL 文件）。'),
+  qqFriendDeleteMinGapSec: Schema.number().default(60).description('QQ 两次删除好友之间最短隔多少秒（默认 60；0 = 不限制）。'),
+  qqRemarkPerDay: Schema.number().default(30).description('QQ 每天最多改几次好友备注（0 = 不限；要停用请用 KILL 文件）。'),
+  qqRemarkMinGapSec: Schema.number().default(5).description('QQ 两次改好友备注之间最短隔多少秒（默认 5；0 = 不限制）。'),
+  qqAvatarPerDay: Schema.number().default(2).description('QQ 每天最多改几次头像（0 = 不限；要停用请用 KILL 文件）。'),
+  qqAvatarMinGapSec: Schema.number().default(600).description('QQ 两次改头像之间最短隔多少秒（默认 600；0 = 不限制）。'),
   // ── B 站（移植自 dsh-im-bridge 1.62.128）────────────────────────────────
   bilibiliEnabled: Schema.boolean().default(true).description('B站功能总开关：登录、搜索、推荐、视频信息、字幕、评论草稿。'),
   // ── 抖音（观看 / 搜索 / 评论 / 互动消息 / 写动作 + 写闸）─────────────────
@@ -301,6 +315,15 @@ const BridgeSettings = Schema.object({
   qzoneMinGapSec: Schema.number().default(60).description('空间写操作（评论/回复/签名）的最小间隔秒数，默认 60。'),
   qzoneCommentPerHour: Schema.number().default(10).description('空间写操作每小时上限，默认 10 条；签名另有每天 1 次的硬限制。'),
   bilibiliEnabled: Schema.boolean().default(true).description('B站功能总开关：登录、搜索、推荐、视频信息、字幕、评论草稿。'),
+  // ── QQ 写闸（T-20261217-13）：额度/间隔数值都在这里，改完立即生效；0 = 不限 ──
+  qqRequestPerDay: Schema.number().default(20).description('QQ 好友/群申请处理（同意/拒绝合计）每天最多几次（0 = 不限；要停用请用 KILL 文件）。'),
+  qqRequestMinGapSec: Schema.number().default(5).description('QQ 两次好友/群申请处理之间最短隔多少秒（默认 5；0 = 不限制）。'),
+  qqFriendDeletePerDay: Schema.number().default(5).description('QQ 每天最多删除几个好友（0 = 不限；要停用请用 KILL 文件）。'),
+  qqFriendDeleteMinGapSec: Schema.number().default(60).description('QQ 两次删除好友之间最短隔多少秒（默认 60；0 = 不限制）。'),
+  qqRemarkPerDay: Schema.number().default(30).description('QQ 每天最多改几次好友备注（0 = 不限；要停用请用 KILL 文件）。'),
+  qqRemarkMinGapSec: Schema.number().default(5).description('QQ 两次改好友备注之间最短隔多少秒（默认 5；0 = 不限制）。'),
+  qqAvatarPerDay: Schema.number().default(2).description('QQ 每天最多改几次头像（0 = 不限；要停用请用 KILL 文件）。'),
+  qqAvatarMinGapSec: Schema.number().default(600).description('QQ 两次改头像之间最短隔多少秒（默认 600；0 = 不限制）。'),
   // ── 抖音写闸（S-09）：额度数值都在这里，改完立即生效 ──────────────────────
   douyinPublishPerDay: Schema.number().default(3).description('抖音每天最多发布几条作品（0 = 不限）。'),
   douyinCommentPerDay: Schema.number().default(30).description('抖音每天最多发多少条评论/回复（两者合计；0 = 不限）。'),
@@ -587,6 +610,15 @@ export function apply(ctx, config) {
       qzoneCommentPerHour: Math.max(1, Number(s.qzoneCommentPerHour ?? config.qzoneCommentPerHour ?? 10)),
       bilibiliEnabled: (s.bilibiliEnabled ?? config.bilibiliEnabled) !== false,
       webEnabled: (s.webEnabled ?? config.webEnabled) !== false,
+      // QQ 写闸（T-20261217-13）：0 表示「不限」，不要用 || 回落 —— 0 是有效值。
+      qqRequestPerDay: Math.max(0, Number(s.qqRequestPerDay ?? config.qqRequestPerDay ?? 20)),
+      qqRequestMinGapSec: Math.max(0, Number(s.qqRequestMinGapSec ?? config.qqRequestMinGapSec ?? 5)),
+      qqFriendDeletePerDay: Math.max(0, Number(s.qqFriendDeletePerDay ?? config.qqFriendDeletePerDay ?? 5)),
+      qqFriendDeleteMinGapSec: Math.max(0, Number(s.qqFriendDeleteMinGapSec ?? config.qqFriendDeleteMinGapSec ?? 60)),
+      qqRemarkPerDay: Math.max(0, Number(s.qqRemarkPerDay ?? config.qqRemarkPerDay ?? 30)),
+      qqRemarkMinGapSec: Math.max(0, Number(s.qqRemarkMinGapSec ?? config.qqRemarkMinGapSec ?? 5)),
+      qqAvatarPerDay: Math.max(0, Number(s.qqAvatarPerDay ?? config.qqAvatarPerDay ?? 2)),
+      qqAvatarMinGapSec: Math.max(0, Number(s.qqAvatarMinGapSec ?? config.qqAvatarMinGapSec ?? 600)),
       // 抖音写闸的额度（S-09）：0 表示「不限」，不要用 || 回落 —— 0 是有效值。
       douyinPublishPerDay: Math.max(0, Number(s.douyinPublishPerDay ?? config.douyinPublishPerDay ?? 3)),
       douyinCommentPerDay: Math.max(0, Number(s.douyinCommentPerDay ?? config.douyinCommentPerDay ?? 30)),
@@ -2423,6 +2455,48 @@ export function apply(ctx, config) {
   const douyinGateUnavailable = () =>
     JSON.stringify({ ok: false, reason: 'gate-unavailable', 说: '抖音写闸没有建起来，写动作一律不执行；看 DSH 日志里的 bridge-to-world 警告' }, null, 2)
 
+  // ── QQ 写闸 + 消息历史 + 联系人/申请处理（T-20261217-13）───────────────────
+  //
+  // KILL / ledger.json / receipts.jsonl / lock 全落在 $DSH_HOME/bridge-to-world-qq/。
+  // 与抖音写闸完全分开：KILL 路径不同，收据口径也更严（QQ 连 ok 也不重放）。
+  let qqGate = null
+  try {
+    qqGate = createQQGate({
+      dir: join(home, 'bridge-to-world-qq'),
+      logger,
+      readSettings,
+    })
+  } catch (error) {
+    logger.warn(`QQ 写闸创建失败（消息历史照常，QQ 写动作一律不可用）：${error?.message ?? error}`)
+  }
+  const qqGateUnavailable = () =>
+    JSON.stringify({ ok: false, reason: 'gate-unavailable', 说: 'QQ 写闸没有建起来，QQ 写动作一律不执行；看 DSH 日志里的 bridge-to-world 警告' }, null, 2)
+
+  let qqHistory = null
+  let qqContact = null
+  try {
+    qqHistory = createQQHistory({
+      call: (action, params) => transport.call(action, params),
+      isOpen: () => transport.isOpen(),
+      readSettings,
+      logger,
+    })
+  } catch (error) {
+    logger.warn(`QQ 消息历史模块创建失败：${error?.message ?? error}`)
+  }
+  if (qqGate) {
+    try {
+      qqContact = createQQContact({
+        call: (action, params) => transport.call(action, params),
+        gate: qqGate,
+        readSettings,
+        logger,
+      })
+    } catch (error) {
+      logger.warn(`QQ 联系人工具创建失败：${error?.message ?? error}`)
+    }
+  }
+
   // ── 抖音写动作（S-12 点赞/评论/回复 · S-19 收藏 · S-20 发布）──────────────
   //
   // 三条都串在 S-09 写闸之后：`gate.begin()` → `page()` → `guard()` → 执行 → 回读 → 收据。
@@ -2712,6 +2786,15 @@ export function apply(ctx, config) {
       return
     }
 
+    // QQ 好友/群申请（OneBot request 事件）：**只通知目标会话**，由她显式调
+    // bridge-qq-contact 处理。不走 handleInbound / decide：申请人通常不在白名单，
+    // 而且入站路径会改 lastDestination、把这一轮标成 QQ 来源 → 后面会自动往 QQ 发消息。
+    // 申请不是聊天消息，这几样都不能发生（验收单 T-20261217-13）。
+    if (event.post_type === 'request') {
+      await handleQQRequest(event)
+      return
+    }
+
     // 自身消息防回环：message_sent 是我们自己发的；user_id === self_id 同理。
     if (event.post_type === 'message_sent') return
     if (event.post_type !== 'message') return
@@ -2737,6 +2820,60 @@ export function apply(ctx, config) {
     }
 
     await handleInbound(inbound)
+  }
+
+  /**
+   * OneBot request 事件 → 目标会话里的一条**通知**（不是一次 QQ 入站消息）。
+   *
+   * 与 handleInbound 的硬区别：
+   *   ① 不调 decide / 白名单 —— 申请人/群通常不在名单里，也必须通知到；
+   *   ② 不调 rememberDestination —— 不改 lastDestination / lastMessageId；
+   *   ③ 不置 pendingFromQQ / currentTurnFromQQ / claimedFromQQ，也不动
+   *      lastInjectedMessageId —— 这一轮不算 QQ 唤醒的轮（turn/end 不会自动出站）。
+   * 同意/拒绝由目标会话显式调 bridge-qq-contact；这里没有自动写。
+   */
+  async function handleQQRequest(event) {
+    const request = mapOneBotRequest(event)
+    if (!request) {
+      logger.info(`未适配的 request：request_type=${event?.request_type ?? '?'}`)
+      return { delivered: false, reason: 'unsupported-request' }
+    }
+    const noticeText = renderQQRequestNotice(request)
+    let agent
+    try {
+      agent = await ensureTargetAgent()
+    } catch (error) {
+      logger.warn(`QQ 申请通知送不到目标会话：${error?.message ?? error}`)
+      return { delivered: false, reason: 'no-target', error: String(error?.message ?? error) }
+    }
+    const injected = makeMessage(noticeText)
+    // 只给会话闸门认「这条通知不是 QQ 入站」用；绝不写成 lastInjectedMessageId（那会把轮标成 QQ）。
+    lastRequestNoticeId = injected?.id ?? null
+    const send = () => agent.followup(injected)
+    const deliver = () => {
+      try {
+        return typeof ctx.agents?.withInitiator === 'function' ? ctx.agents.withInitiator(agent, send) : send()
+      } catch {
+        return send()
+      }
+    }
+    try {
+      const delivered = deliver()
+      if (delivered && typeof delivered.then === 'function') {
+        Promise.resolve(delivered).catch((error) => {
+          logger.warn(`QQ 申请通知投递后这一轮失败：${error?.message ?? error}`)
+        })
+      }
+      const source =
+        request.requestType === 'friend'
+          ? `QQ ${request.userId || '?'}`
+          : `群 ${request.groupId || '?'} / QQ ${request.userId || '?'}`
+      logger.info(`已投递 QQ 申请通知（${request.requestLabel}：${source}）`)
+      return { delivered: true }
+    } catch (error) {
+      logger.warn(`QQ 申请通知投递失败：${error?.message ?? error}`)
+      return { delivered: false, reason: 'deliver-failed', error: String(error?.message ?? error) }
+    }
   }
 
   /**
@@ -3139,6 +3276,22 @@ export function apply(ctx, config) {
    */
   let lastDropNoticeId = null
 
+  /**
+   * 最近一条 QQ 好友/群申请通知的注入消息 id。
+   *
+   * 这类消息不是 QQ 入站消息：它的 source 同样是 `plugin:<包名>`，如果会话闸门
+   * 不认出来，就会把 `pendingFromQQ` 抬成 true，把「申请通知轮」误判成 QQ 唤醒的轮
+   * → turn/end 时自动往 QQ 出站。所以这里单独记一份，并配合正文前缀一起认。
+   */
+  let lastRequestNoticeId = null
+
+  /** 是不是 QQ 好友/群申请通知（不是 QQ 入站消息）。 */
+  function isQQRequestNotice(msg) {
+    if (!msg || typeof msg !== 'object') return false
+    if (lastRequestNoticeId && msg.id === lastRequestNoticeId) return true
+    return messageText(msg).startsWith(QQ_REQUEST_NOTICE_PREFIX)
+  }
+
   /** 判断一条 user/message 是不是我们自己（bridge-to-world）灌进去的 QQ 入站消息。 */
   function isOurInbound(msg) {
     if (!msg || typeof msg !== 'object') return false
@@ -3187,6 +3340,11 @@ export function apply(ctx, config) {
       const kind = typeof source.kind === 'string' ? source.kind : 'unknown'
       const plugin = typeof source.plugin === 'string' ? source.plugin : ''
       const mine = isOurInbound(msg)
+      // QQ 好友/群申请通知不是一次 QQ 入站：认出来就完全不碰闸门（同出站被拒的回注）。
+      if (isQQRequestNotice(msg)) {
+        noteInboundProbe(msg, kind, plugin, false, '忽略（QQ 好友/群申请通知，不是 QQ 触发）')
+        return
+      }
       // 出站被拒的回注不是一次 QQ 入站：认出来就完全不碰闸门。
       if (lastDropNoticeId && msg?.id === lastDropNoticeId) {
         noteInboundProbe(msg, kind, plugin, false, '忽略（出站被拒的回注，不是触发器）')
@@ -3571,6 +3729,87 @@ export function apply(ctx, config) {
         return JSON.stringify(result, null, 2)
       } catch (error) {
         return JSON.stringify({ error: error?.message ?? String(error) }, null, 2)
+      }
+    },
+  }))
+
+  // ── QQ 消息历史（只读）+ QQ 联系人 / 申请处理（写闸）T-20261217-13 ──────────
+  // 不受 debugTools 限制：读历史是日常查上下文；申请处理 / 联系人管理是显式工具动作。
+  ctx.tools.register(defineTool({
+    name: 'bridge-qq-history',
+    description:
+      '读 QQ 群/私聊的历史消息（只读：不发消息、不改任何状态/收据/额度）。' +
+      'groupId 与 userId 二选一；只允许白名单/主人相关会话：' +
+      '群 = groupWhitelist ∪ alwaysWakeGroups ∪ nicknameWakeGroups，私聊 = whitelist ∪ ownerIds ∪ alwaysWakeIds；' +
+      '范围外返回 not-allowed 且不调 OneBot。count 1–50（默认 20），可选 messageSeq（从该条往前翻）。' +
+      '返回 messages[{sender,userId,time,timeIso,messageId,text}]：非文本用占位符，单条与总量都有上限（truncated/omitted）。',
+    parameters: {
+      groupId: { type: 'string', description: '群号（与 userId 二选一）。' },
+      userId: { type: 'string', description: '私聊对方 QQ 号（与 groupId 二选一）。' },
+      count: { type: 'number', description: '最多取几条（1–50，默认 20）。' },
+      messageSeq: { type: 'string', description: '可选：NapCat 的 message_seq，从这条消息往前翻。' },
+    },
+    output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+    async execute(args) {
+      if (!qqHistory) {
+        return JSON.stringify(
+          { ok: false, reason: 'history-unavailable', 说: 'QQ 消息历史模块没有加载成功，看 DSH 日志里的 bridge-to-world 警告' },
+          null,
+          2,
+        )
+      }
+      try {
+        return JSON.stringify(await qqHistory.history(args ?? {}), null, 2)
+      } catch (error) {
+        return JSON.stringify({ ok: false, reason: 'history-failed', 说: String(error?.message ?? error) }, null, 2)
+      }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'bridge-qq-contact',
+    description:
+      'QQ 好友/群申请处理 + 联系人管理。7 类写（四类申请处理 + 删好友 + 改备注 + 改头像）全部先过 QQ 写闸：' +
+      'KILL 文件 $DSH_HOME/bridge-to-world-qq/KILL、分池日额度/最小间隔（0 = 不限）、全局动作锁、收据幂等（同键 ok/failed/unknown 不重放）、失败不重试。' +
+      'action=approve-friend|reject-friend|approve-group|reject-group 必须带 request 事件里收到的 flag（不能猜）；' +
+      'approve-friend 可带 remark（可带 userId，用于 get_friend_list 回读确认）；reject-group 可带 reason。' +
+      'action=delete-friend 必带纯数字 userId（ownerIds 里的主人号一律拒绝），删后用 get_friend_list 回读确认消失才算 verified；' +
+      'action=set-remark 必带 userId+remark，回读备注相符才算 verified；' +
+      'action=set-avatar 的 file 只允许 F:\\DSH\\work 或 F:\\download 下存在的本地文件，或 http(s):// URL（无可靠回读 → verified:false）；' +
+      "action=ledger 查写闸状态（caps/kill/最近收据），带 reset 只清该键最近一条 failed/unknown 收据（成功收据不可删）。",
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        enum: [...QQ_CONTACT_ACTIONS],
+        description:
+          'approve-friend / reject-friend 处理好友申请；approve-group / reject-group 处理群申请；' +
+          'delete-friend 删好友；set-remark 改好友备注；set-avatar 改 QQ 头像；ledger 查写闸/清失败收据。',
+      },
+      flag: { type: 'string', description: '好友/群申请事件里的 flag（四类申请处理必填，原样使用，不能猜、不能空）。' },
+      remark: { type: 'string', description: 'approve-friend 可带（同意后的好友备注；set_friend_add_request 的 remark）；set-remark 必填。' },
+      reason: {
+        type: 'string',
+        description: '拒绝理由：reject-group 会透传给 set_group_add_request；reject-friend 的 set_friend_add_request 没有 reason 字段（不硬塞）。',
+      },
+      userId: {
+        type: 'string',
+        description: 'delete-friend / set-remark 必填的纯数字 QQ 号；approve-friend 可选（给了就用 get_friend_list 回读确认）。',
+      },
+      file: {
+        type: 'string',
+        description: 'set-avatar 的头像来源：F:\\DSH\\work 或 F:\\download 下存在的本地文件，或 http(s):// URL。',
+      },
+      reset: { type: 'string', description: 'ledger 用：清掉这个 key 最近一条 failed/unknown 收据（成功/进行中的收据不可删）。' },
+      limit: { type: 'number', description: 'ledger 用：最近收据条数（默认 20）。' },
+    },
+    output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+    async execute(args) {
+      if (!qqContact) return qqGateUnavailable()
+      try {
+        return JSON.stringify(await qqContact.contact(args ?? {}), null, 2)
+      } catch (error) {
+        return JSON.stringify({ ok: false, reason: 'contact-failed', 说: String(error?.message ?? error) }, null, 2)
       }
     },
   }))
