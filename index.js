@@ -2828,7 +2828,9 @@ export function apply(ctx, config) {
    * 与 handleInbound 的硬区别：
    *   ① 不调 decide / 白名单 —— 申请人/群通常不在名单里，也必须通知到；
    *   ② 不调 rememberDestination —— 不改 lastDestination / lastMessageId；
-   *   ③ 不置 pendingFromQQ / currentTurnFromQQ / claimedFromQQ，也不动
+   *   ③ 不把这一轮标成 QQ 来源：投递前清掉上一次 QQ 入站残留的 pendingFromQQ
+   *      （`turn/start` 会同步快照 `claimedFromQQ || pendingFromQQ`），也不置
+   *      claimedFromQQ；正在跑的那一轮 currentTurnFromQQ 不碰。也不动
    *      lastInjectedMessageId —— 这一轮不算 QQ 唤醒的轮（turn/end 不会自动出站）。
    * 同意/拒绝由目标会话显式调 bridge-qq-contact；这里没有自动写。
    */
@@ -2849,6 +2851,15 @@ export function apply(ctx, config) {
     const injected = makeMessage(noticeText)
     // 只给会话闸门认「这条通知不是 QQ 入站」用；绝不写成 lastInjectedMessageId（那会把轮标成 QQ）。
     lastRequestNoticeId = injected?.id ?? null
+    // ⚠️ 必须在 followup 之前清：`followup()` 可能**同步**启动这一轮（`turn/start` 当场到达，
+    // 用 `claimedFromQQ || pendingFromQQ` 快照来源）。上一轮 QQ 消息结束后 pendingFromQQ
+    // 仍是 true（它是「最近一条 user/message 的来源」，turn/end 不消费它）；不清掉的话，
+    // 申请通知轮会被误判成 QQ 唤醒的轮 → `turn/end` 把 `[QQ]` 块自动发到上一个 QQ 目的地
+    // （验收单 T-20261217-13 §2.2 / §3.4，F1）。
+    // 只在没有正在跑的轮时清：正在跑的那一轮判定不动；它后面可能排着真实 QQ 消息，
+    // 那份 pending 不能在这里顺手抹掉（轮到那条消息时 turn/start 还要靠它快照）。
+    const pendingBeforeNotice = pendingFromQQ
+    if (!turnActive) pendingFromQQ = false
     const send = () => agent.followup(injected)
     const deliver = () => {
       try {
@@ -2871,6 +2882,8 @@ export function apply(ctx, config) {
       logger.info(`已投递 QQ 申请通知（${request.requestLabel}：${source}）`)
       return { delivered: true }
     } catch (error) {
+      // 同步投递失败、这一轮根本没起来：把 pending 恢复原样，不留下副作用。
+      pendingFromQQ = pendingBeforeNotice
       logger.warn(`QQ 申请通知投递失败：${error?.message ?? error}`)
       return { delivered: false, reason: 'deliver-failed', error: String(error?.message ?? error) }
     }
@@ -3340,8 +3353,12 @@ export function apply(ctx, config) {
       const kind = typeof source.kind === 'string' ? source.kind : 'unknown'
       const plugin = typeof source.plugin === 'string' ? source.plugin : ''
       const mine = isOurInbound(msg)
-      // QQ 好友/群申请通知不是一次 QQ 入站：认出来就完全不碰闸门（同出站被拒的回注）。
+      // QQ 好友/群申请通知不是一次 QQ 入站，也不是 QQ 唤醒的一轮（F1）：清掉上一次 QQ 入站
+      // 残留的 pending，并把这一轮从 QQ 来源摘掉。`turn/start` 的快照可能早于这条
+      // user/message（通知排队 / 正在跑的轮次），所以这里还要再兜一次 current。
       if (isQQRequestNotice(msg)) {
+        pendingFromQQ = false
+        if (turnActive) currentTurnFromQQ = false
         noteInboundProbe(msg, kind, plugin, false, '忽略（QQ 好友/群申请通知，不是 QQ 触发）')
         return
       }
