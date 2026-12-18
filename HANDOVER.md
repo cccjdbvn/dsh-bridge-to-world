@@ -860,7 +860,7 @@ window.__ModuleLoader__.load({
 ## 16. 上架插件市场（awesome-dsh-plugin）
 
 规范：<https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md>
-条目文件：`docs/awesome-dsh-plugin-entry.yml`（复制成 `data/plugins/sj244__dsh-bridge-to-world.yml` 后开 PR）。
+条目文件：`docs/awesome-dsh-plugin-entry.yml`（复制成 `data/plugins/cccjdbvn__dsh-bridge-to-world.yml` 后开 PR）。
 
 **要求对照**：
 
@@ -895,7 +895,7 @@ window.__ModuleLoader__.load({
   `test-smoke.mjs` 会校验路径规格 + **文件真实存在** —— 规范点名过“路径写错只会在市场里静默 404”。
 - ⏳ 发布到 npm（可选，预构建安装可跳过构建授权）；要发的话 `repository` 必须指回本仓库（已经是了）。
 
-**提交方式**：把 `docs/awesome-dsh-plugin-entry.yml` 复制成 `data/plugins/sj244__dsh-bridge-to-world.yml`，
+**提交方式**：把 `docs/awesome-dsh-plugin-entry.yml` 复制成 `data/plugins/cccjdbvn__dsh-bridge-to-world.yml`，
 推到 fork 的分支后开 PR。一个 PR 最多 3 条（本项目 1 条），README 由脚本生成、别手改。
 
 ## 17. 出站闸门按**来源**生效（2026-09-30 用户报“agent 分不清是在 QQ 还是 DSH 里”）

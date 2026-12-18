@@ -4,8 +4,9 @@
 no new session, no re-priming. A **fail-closed whitelist** gates who may drive it; **@-mentions,
 nicknames and pokes always wake** the model; everything else is only recorded (zero model calls)
 until a **configurable sampling probability** hits or the model opens a short **follow-up window**.
-Ships a settings card in **Settings → Plugins → Plugin configuration**, and can download, configure
-and launch **NapCat** for you.
+The settings card was removed on 2026-12-14; configuration is still available through the profile
+config and the plugin's local settings API. The old NapCat management tool is no longer registered
+either; see the NapCat section for what remains.
 
 From v0.2.0 it can also **go online**: read a web page, search the web, watch a **Bilibili** video
 (subtitles · comments · audio transcription · frame grabs), look at one **Douyin** video, and
@@ -23,15 +24,32 @@ dsh plugin --profile web add github:cccjdbvn/dsh-bridge-to-world
 > Created with DSH itself — this is a vibecoding project. / 这是个 vibecoding 项目。本项目由 DSH 写成。
 
 - 设计：[`DESIGN.md`](./DESIGN.md) ｜ 里程碑与真机实录：[`HANDOVER.md`](./HANDOVER.md) ｜ 变更：[`CHANGELOG.md`](./CHANGELOG.md)
-- 当前版本 **v0.3.0**（画面直达 + 音频分析，见 [`CHANGELOG.md`](./CHANGELOG.md)）
+- 当前包版本 **v0.4.0**；其后还有一批未发布改动（见 [`CHANGELOG.md`](./CHANGELOG.md)），其中部分功能标为**待测试**
 - **M1–M8 全部完成**，已在**真实 NapCat + 真实 QQ** 上端到端跑通（Windows 真机）；**M10 内容与社交**、**M11 声音与画面** 已完成
+
+> ⚠️ **待测试 / Pending test**：QQ 好友/群申请通知与处理、联系人管理（删好友 / 改备注 / 改头像）、QQ 消息历史与 QQ 写闸目前只完成离线测试，真机与独立验证尚未通过。详见[测试状态](#测试状态)。
 
 ## 目录
 
-[功能](#功能) ｜ [安装](#安装) ｜ [唤醒策略](#唤醒策略) ｜ [接入 QQ](#接入-qqonebot--napcat)
+[测试状态](#测试状态) ｜ [功能](#功能) ｜ [安装](#安装) ｜ [唤醒策略](#唤醒策略) ｜ [接入 QQ](#接入-qqonebot--napcat)
 ｜ [NapCat 一键托管](#napcat-一键托管) ｜ [出站](#出站三种模式--来源闸门) ｜ [消息与图片](#消息占位符戳一戳图片)
 ｜ [表情包](#表情包) ｜ [内容与社交](#内容与社交) ｜ [设置界面](#设置界面与全部设置项) ｜ [注入的系统提示](#注入给目标会话的系统提示) ｜ [无人值守边界](#无人值守的安全边界不提供审批桥接)
 ｜ [上下文上限](#上下文上限) ｜ [工具一览](#工具一览) ｜ [已知限制](#已知限制与环境要求) ｜ [测试](#测试) ｜ [路线](#路线)
+
+## 测试状态
+
+**待测试（真机与独立验证未通过 / 未完成）**
+
+以下功能在离线测试中通过，但还没有通过真机与独立验证；接口、默认行为或实现都可能在后续改动，不建议在关键场景依赖：
+
+- QQ 好友/群申请通知与处理：`bridge-qq-contact` 的 `approve-friend` / `reject-friend` / `approve-group` / `reject-group`。
+- 联系人管理：`bridge-qq-contact` 的 `delete-friend` / `set-remark` / `set-avatar`。
+- QQ 消息历史：`bridge-qq-history`（真机只读未验证）。
+- QQ 写闸：`$DSH_HOME/bridge-to-world-qq/` 下的 KILL / 额度 / 收据 / 锁。
+
+当前已知问题：申请通知到达后，排队中的真实 QQ 回复在 idle（C）/ `delivery: "followup"`（D）情况下可能被静默丢弃（T-20261217-13 F2）；写闸收据跨日口径（R1）也未定稿。用户反馈「看到好友申请并同意」主路径可用，但不足以替代完整验证。
+
+以上是本轮明确标出的待测试范围；其他历史限制见[已知限制与环境要求](#已知限制与环境要求)。
 
 ## 功能
 
@@ -44,12 +62,12 @@ dsh plugin --profile web add github:cccjdbvn/dsh-bridge-to-world
 - **图片可见**：图片先落盘缓存。唤醒时由多模态模型写成文字。文字填回图片原来的位置。
 - **表情包**：群友发的图可以登记成表情包，之后按情绪或哈希再发出去。登记过的图不再调用多模态模型。
   详见[表情包](#表情包)。
-- **QQ 申请 / 联系人 / 消息历史**：好友/群申请到达时通知目标会话（不自动同意/拒绝、不自动发消息），
+- **【待测试】QQ 申请 / 联系人 / 消息历史**：好友/群申请到达时通知目标会话（不自动同意/拒绝、不自动发消息），
   由她显式调 `bridge-qq-contact` 处理（四类申请 + 删好友 + 改备注 + 改头像，全部先过 QQ 写闸）；
   `bridge-qq-history` 只读白名单内会话的历史消息。详见 [QQ 好友/群申请、联系人与消息历史](#qq-好友群申请联系人与消息历史)。
 - **设置界面卡片已移除**（2026-12-14）：`package.json` 去掉了 `dsh.client`，设置界面不再显示「世界桥」卡片；
   宿主工具、配置文件与 `/api/bridge-to-world/*` 路由照常。恢复：把 `dsh.client` 声明加回 `package.json`，重启 DSH 并刷新页面。
-- **NapCat 自助托管**：插件可以按需下载、校验、解包、写配置、启停 NapCat。
+- **NapCat 托管（部分能力）**：旧版 `bridge-qq-napcat` 工具已移除；目前保留底层函数与本机 `/api/bridge-to-world/napcat*` 接口（状态 / 启动 / 打开目录）。
 - **会上网**（v0.2.0）：读网页正文、搜索、看 B 站（字幕 / 评论 / 听写 / 抽帧）、看抖音（登录 / 观看 / 搜索 / 评论 / 互动消息 / 抽帧）、逛 QQ 空间。
 - **画面直达**（v0.3.0）：抽帧和截图作为**原图**附进这一轮（一次最多 6 张），配文字描述兜底；
   QQ 里的语音条自动转写成文字；另带一个音频分析工具（响度 / BPM / 波形频谱）。
@@ -163,6 +181,8 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 > 解析在每次建连时重新执行，不缓存。轮换 token 不需要重启。
 
 ## NapCat 一键托管
+
+> ⚠️ 当前版本已移除 `bridge-qq-napcat` 工具；下面按旧工具写的步骤不能直接执行，仅保留作历史参考。现在仍保留 NapCat 相关底层函数与本机 HTTP 接口：`GET /api/bridge-to-world/napcat`、`POST /api/bridge-to-world/napcat/launch`、`POST /api/bridge-to-world/napcat/reveal`。
 
 插件可以按需从官方 GitHub Releases 下载、校验、解包、写配置、启停 NapCat，不预先打包 NapCat。
 
@@ -444,6 +464,8 @@ v0.2.0 加的一整块：让这个会话不只收发 QQ，还能自己去看东�
 
 ### QQ 好友/群申请、联系人与消息历史
 
+> ⚠️ **待测试**：本节功能只通过离线测试，真机与独立验证尚未通过；已知 F2 / R1，详见[测试状态](#测试状态)。
+
 **消息历史** `bridge-qq-history`（只读）：
 
 - `groupId` 与 `userId` 二选一；`count` 1–50（默认 20）；可选 `messageSeq` 从某条消息往前翻。
@@ -670,14 +692,11 @@ QQ 侧没有人能点击“同意”，因此：
 | 工具 | 注册条件 | 作用 |
 |---|---|---|
 | `bridge-status` | `debugTools` | 设置、目标会话是否已加载、连接状态、目的地、缓冲条数、最近日志，以及**最近观测到的 `user/message` 来源**（`recentInboundSources`）。排查“哑火”先看这个工具：`ours: false` = 没有认出那条是插件灌入的 QQ 消息；`ours: true` 但工具仍被拒 = 标记被别的事件清掉了 |
-| `bridge-qq-transport` | `debugTools` | 查看连接状态（含 token 是否解析到），或 `action: 'reconnect'` 强制重连 |
-| `bridge-qq-simulate` | `debugTools` | 模拟一条入站消息走完整策略；`dryRun: true` 只看决策，不注入 |
 | `bridge-qq-send` | 始终 | 出站。`replyMode: 'tool'` 时该工具**就是唯一的出站方式**，因此不能藏在调试开关后面 |
 | `bridge-qq-sticker` | 始终 | 表情包：`list` / `save` / `send`。图片以 base64 出站，与 `bridge-qq-send` 共用来源闸门，见[表情包](#表情包) |
 | `bridge-qq-listen` | 始终 | 会话跟随窗口的开启与关闭。这是产品的使用方式，不是调试工具 |
-| `bridge-qq-napcat` | 始终 | NapCat 自助托管（下载 / 配置 / 启停） |
-| `bridge-qq-history` | 始终 | QQ 消息历史（只读）：白名单内群/私聊的最近消息，`count` 1–50，可选 `messageSeq`；范围外 `not-allowed` 且不调 OneBot |
-| `bridge-qq-contact` | 始终 | QQ 好友/群申请处理（`approve/reject-friend/group`）+ 联系人管理（`delete-friend` / `set-remark` / `set-avatar`）+ `ledger`；7 类写全部先过 QQ 写闸 |
+| `bridge-qq-history` | 始终 | **【待测试】** QQ 消息历史（只读）：白名单内群/私聊的最近消息，`count` 1–50，可选 `messageSeq`；范围外 `not-allowed` 且不调 OneBot |
+| `bridge-qq-contact` | 始终 | **【待测试】** QQ 好友/群申请处理（`approve/reject-friend/group`）+ 联系人管理（`delete-friend` / `set-remark` / `set-avatar`）+ `ledger`；7 类写全部先过 QQ 写闸 |
 | `bridge-web-read` | `webEnabled` | 打开一个具体网页，返回渲染后的标题 / 简介 / 正文 / 链接 |
 | `bridge-web-search` | `webEnabled` | 必应 RSS 搜索，返回候选链接与摘要 |
 | `bridge-bilibili` | `bilibiliEnabled` | B 站：登录 / 搜索 / 推荐 / 视频 / 评论 / 字幕 / 草稿 / 听写 / 抽帧 |
@@ -693,6 +712,8 @@ QQ 侧没有人能点击“同意”，因此：
 | `bridge-computer` | 始终 | 本机键鼠与屏幕：列窗口 / 截图 / 打字 / 组合键 / 点击 / 滚轮 / 拖拽 / 移动 / 置前 / 查台账 |
 
 `debugTools` 默认 `true`；关闭后只保留上表里不带 `debugTools` 的那些。
+
+`bridge-qq-transport` / `bridge-qq-simulate` / `bridge-qq-napcat` 是旧版调试与托管工具，已不在当前注册表；相关旧章节只保留历史说明。
 
 ## 已知限制与环境要求
 
@@ -711,7 +732,7 @@ QQ 侧没有人能点击“同意”，因此：
   独立 profile 在 `$DSH_HOME/bridge-to-world-browser`。Edge 127+ 的 cookie 应用绑定加密让“复制用户 profile”
   不可行，所以 B 站 / 抖音的登录要在这个专用 profile 里各扫一次。
 - **抖音命中登录墙/验证码就停手**：返回 `need-login` 或 `need-verify` 并说明下一步；不重试、不刷新、不换 profile，也不把屏幕外那个窗口弹出来（滑块只能人工过）。`login` 出的二维码会自动发到 QQ 私聊主人号。
-- **QQ 侧新写动作只过了离线验证**（T-20261217-13）：好友/群申请处理、删好友、改备注、改头像走 QQ 写闸，但**真机写还没验**（没有用户点名的测试目标）；`bridge-qq-history` 的真机只读也待用户重启后另排。KILL 文件一写就能停掉所有 QQ 写。
+- **QQ 侧新写动作是待测试功能**（T-20261217-13）：好友/群申请通知与处理、删好友、改备注、改头像、QQ 写闸只过了离线测试；**真机写入与 `bridge-qq-history` 真机只读都还没验证**。打开申请通知后，排队中的真实 QQ 回复在 idle / followup 情况下可能被静默丢弃（F2），写闸收据跨日口径（R1）待定。KILL 文件一写就能停掉所有 QQ 写。
 - **抖音已知限制**（2026-12-16，交接）：嵌套 depth1 回复可能 `cid-mismatch`（`findCommentByCidInPage` 会先命中父条）；图文 note 不支持 `delete-comment`（删除依赖 `/comment/list/` API，note 是 SSR）；`sendNoteComment` 不清残留回复态，可能发成回复；回复正文纯表情/纯标点归一 key 为空时只能报 `unknown`（fail closed，不重发）；评论/回复可能触发抖音短信二次验证——停下让用户处理。
 - **B 站抽帧可能碰到试看/登录限制**：画面左下角出现「登录 免费看高清视频 试看30秒」这类水印时，
   说明当前账号对这个视频没有完整权限；`frames` 会如实返回没截到的部分，不补帧、不猜。
@@ -728,25 +749,16 @@ QQ 侧没有人能点击“同意”，因此：
 
 ## 测试
 
-4 个套件都是**零依赖**（测试自己造 zip、自己起一个最小 OneBot WS 服务器），共 **498 条断言**：
+仓库内当前保留 4 个早期离线测试：
 
 ```powershell
-node test-smoke.mjs     # 策略分支 + 出站闸门 + 描述缓存命中 + 表情包工具 + 设置卡片字段（假 ctx，纯离线）
-node test-onebot.mjs    # M2 端到端：内置最小 OneBot WS 服务器，验证收发全链路
-node test-napcat.mjs    # M5：ZIP 解包 / sha256 校验 / 发行包选择 / 配置写入
-node test-stickers.mjs  # 表情包登记表：哈希 / 读写 / 查找 / 原子写 / importSticker 复制文件
+node test-napcat.mjs    # 当前通过
+node test-stickers.mjs  # 当前通过
+node test-smoke.mjs     # 过时：仍在等旧版工具 bridge-qq-simulate / transport / napcat，当前会失败
+node test-onebot.mjs    # 过时：同样等旧版工具，当前会失败
 ```
 
-### 抖音改造测试（外部工作目录）
-
-`F:\DSH\work\douyin-refactor\run-tests.mjs` 是统一 runner：跑 14 套、逐套核对期望计数（128/151/26/44/41/31/13/53/24/14/4/14/11/43，共 **597**）。在任意目录：
-
-```powershell
-node F:\DSH\work\douyin-refactor\run-tests.mjs
-# → TOTAL 597/597 · 失败套数=0
-```
-
-新增测试要同时更新 runner 的 `SUITES` 和 `交接.md`；**不要**手抄数字到多处文档。这些测试文件不在插件包内（在 `douyin-refactor\`）。
+开发期的完整测试集（14 套，600 条断言）目前在独立测试仓库里，不随本仓库发布；截至 2026-12-17 为 600/600 通过。它还没有并入本仓库，所以 clone 后暂时不能直接跑完整回归。新增或修复测试后，应把完整测试集并入仓库并更新本节；**不要把上面两个过时的旧测试当成当前回归基线**。
 
 ## 路线
 

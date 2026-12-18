@@ -1,5 +1,12 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-18 发布准备：仓库改名 dsh-bridge-to-world、README 标注待测试功能
+
+- **GitHub 仓库改名**：`dsh-qq-bridge` → `dsh-bridge-to-world`；本地 `origin`、`package.json` 的仓库地址、README 安装命令和 awesome 条目统一到 `cccjdbvn/dsh-bridge-to-world`（保留原始 MIT 版权与作者署名）。
+- **README 新增「测试状态」**：明确标出 QQ 好友/群申请通知与处理、联系人管理、QQ 消息历史、QQ 写闸为**待测试**（离线测试通过，真机与独立验证未通过），并记录 T-20261217-13 的 F2 与 R1 已知问题。
+- **打包修复**：`package.json` 的 `files` 加入 `vendor`，修复 npm/GitHub 打包漏掉 `playwright-core` 与 `qrcode-generator` 的问题。
+- **README 过时说明修正**：更新版本号说明、已移除的 `bridge-qq-napcat` / `bridge-qq-transport` / `bridge-qq-simulate` 工具说明，以及当前测试集状态（完整 14 套 600 条在独立测试仓库，尚未并入）。
+
 ## 未发布 — 2026-12-17 QQ 好友/群申请、联系人管理与消息历史（T-20261217-13；离线自测绿，待独立验证）
 
 - **新增 `lib/qq/**`（QQ 专用模块；index.js 只接线）**：`request.js`（`mapOneBotRequest` / `renderQQRequestNotice` / `QQ_REQUEST_NOTICE_PREFIX`）、`history.js`（`createQQHistory` + 格式化/有界化）、`contact.js`（`createQQContact` + 头像来源校验）、`gate.js`（`createQQGate`，与抖音写闸分开）。

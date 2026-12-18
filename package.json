@@ -51,6 +51,7 @@
     "lib",
     "tools",
     "assets",
+    "vendor",
     "screenshots.json",
     "cordis.patch.yml",
     "README.md",
