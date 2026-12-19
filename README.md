@@ -154,7 +154,12 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 ## 接入 QQ（OneBot / NapCat）
 
-插件作为 **WebSocket 客户端**主动连接 NapCat 的“正向 WebSocket”服务，收发都走这一条连接。
+插件作为 **WebSocket 客户端**主动连接协议端的“正向 WebSocket”服务，收发都走这一条连接。
+
+已实测两种协议端：
+
+- **NapCat**：动作齐全，全部功能可用。
+- **Napuketto**（`@napuketto/cli`）：可收发消息、可读空间，但没实现 `send_qzone_msg` / `send_poke` / `get_group_notice` 三个动作（回「未知动作」）。插件对这类缺动作做能力探测，命中一次后续直接短路，`bridge-qzone-post` 会明确返回 `reason: 'unsupported'`，不会假装发过。它对 `user_id` / `group_id` 做严格类型校验，字符串会被 `retcode=400` 拒掉，插件已在 OneBot 出口统一把纯数字 id 转成 Number，对 NapCat 无影响。
 
 ```yaml
 # 在 profile cordis.patch.yml 里按 id 覆盖，或直接在设置界面改
