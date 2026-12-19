@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-19 QQ 写动作补齐真机验证：删好友、改头像、跨日切分
+
+- **删好友真机通过**：`delete-friend` 对 `2635714738` 执行成功，`get_friend_list` 回读确认目标已不在列表（`friend-list-absent`），收据 `verified: true`。
+- **改头像真机通过**：`set-avatar` 对 `F:\DSH\work\avatar-test.jpg` 执行，`set_qq_avatar` 已回执。头像没有可靠回读，`verified` 保持 `false` 是设计如此，不是失败。
+- **跨日切分用注入时钟验证 8 项**：`qqShanghaiDay()` 在 23:59:59 仍是当天、00:00:01 切次日、UTC 16:00 等于上海次日 0 点；过 0 点后 `status().used` 自动清零、同键昨天的成功收据不再判 `duplicate`、同类动作额度恢复。运行时走的是同一个函数，没有第二套口径。
+- **账面口径**：`ledger.json` 的 `counts` 只记当天，`readLedger()` 发现 `day` 不匹配就返回空账本；`lastReceipt()` 逐行比对 `row.day`，跨日收据直接跳过。这两处是 R1 的落点。
+- **仍待测试**：`approve-group` / `reject-group` / `reject-friend`，以及申请通知在目标会话里的真实呈现（F2）。这三条都卡在「需要真实待处理申请」，`flag` 由平台下发且过期很快。
+
 ## 未发布 — 2026-12-19 QQ 侧四项真机验证：消息历史、写闸、参数闸门、申请通知渲染
 
 - **环境**：Napuketto 0.16.0 + loader 0.21.0，账号在线，走插件自带的 `createOneBotTransport`（含 `normalizeParams`），连接 `ws://127.0.0.1:3101`。全部只读，没有对真实账号做写操作。
