@@ -81,7 +81,7 @@ New-Item -ItemType Junction `
   -Target "$env:USERPROFILE\.dsh\profiles\node_modules\@deepseek-ai"
 ```
 
-改完代码要重启 `dsh web` 才加载。仓库自带 `vendor/playwright-core`（驱动本机 Edge）和 `vendor/qrcode-generator.cjs`，不用另外装浏览器依赖。
+改完代码通常重组合/HMR 后加载（2026-12-19 本实例改配置触发的重组合未重启 DSH 即生效）；若 HMR 未启用或重组合没生效，再重启 `dsh web`。仓库自带 `vendor/playwright-core`（驱动本机 Edge）和 `vendor/qrcode-generator.cjs`，不用另外装浏览器依赖。
 
 ### 2. 让协议端开一个正向 WebSocket
 
@@ -180,6 +180,19 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 **非文本段**：表情、表情包、图片、语音、视频、文件、卡片、合并转发都换成可读占位符（`[表情4]`、`[图片]`、`[文件:a.zip]`），不会让整条消息丢失。
 
 **戳一戳**：走 notice 事件，合成正文 `[戳一戳]（戳的是我）`。戳我必唤醒（`reason: poke`）；戳别人只记录。未适配的 notice 会留一条日志，不静默丢。主动戳人暂不提供（见[已知限制](#已知限制)）。
+
+**主人私聊 → dsh-world 伴侣输入（2026-12-19，BRIDGE-PARTNER-20261219 · 方案 5）**：只有「OneBot **message** 事件 + 无 `groupId` + 发送者在生效配置 `ownerIds` 内 + 拿得到真实机器人 QQ」时，注入的 source 才从 `{ kind: 'plugin:dsh-bridge-to-world' }` 换成世界认得的伴侣输入：
+
+```json
+{ "kind": "user", "bridgeInput": true, "sentAt": "<QQ 消息时间 ISO>",
+  "identity": { "channel": "qq", "accountId": "<机器人QQ>", "conversationType": "private",
+                "conversationId": "<主人QQ>", "speakerId": "qq:<主人QQ>", "speakerName": "<昵称，可选>" } }
+```
+
+- `accountId` 取 OneBot 事件的 `self_id`，没有就用连接后拿到的机器人号（`selfId`）；`sentAt` 由事件 `time`（秒）转 ISO，没有时间就不带这个键（世界用入库时间）；昵称清洗控制字符、≤256 字符，没有昵称就不带 `speakerName`；拿不到机器人号、主人号不是纯数字或配置不对 → 回落原 source（fail closed）。
+- 世界侧需要在 `dsh-world-core@0.9.1` 的 `agent/inbox/inserted` 打本地补丁：带 `bridgeInput`+identity 的消息调 `life.contact.receive(identity, text, sentAt ?? Date.now())`，私人聊天与 `partnerAccounts` 仍由 `receive` 自己校验；VA-CfC 的既有 `cfcPartnerInput` 不用改。补丁 diff、应用/还原、升级重打、profile 配置（`qqNative.ownerQQ` 要与桥 `ownerIds` 一致；世界原生 QQ 开关保持关闭）都在 [`patches/README.md`](patches/README.md)；**desktop profile 已于 2026-12-19 19:22 安装（当前 `coreApp.js` = `F6CDCF38…`、`ownerQQ` 已配、archive 未动）并经 HMR 重组合生效（未重启 DSH），当前状态与回滚见其 §5**。没打世界补丁时 VA-CfC（配好 ownerQQ 后）仍能认，但 `life.contact` 的联系计时不更新。
+- **其它来源不变**：群聊、非主人私聊、戳一戳（notice 没有 `viaOneBotMessage`）、QQ 好友申请通知、出站被拒回注、上下文/图片附加的 `makeMessage` 默认 source 仍是原 `plugin:dsh-bridge-to-world`（legacy 宿主仍是 `{kind:'plugin',plugin:'bridge-to-world'}`）。
+- 自身来源闸门仍按消息 id + 正文前缀（`[QQ · ` / `[QQ 未唤醒期间聊天记录`）认，不依赖 `source.kind`；`bridge-status` 的 `recentInboundSources` 里，主人私聊现在显示 `kind: 'user'`、`ours: true`，出站闸门照常把 `[QQ]` 块发回主人一次。
 
 **图片**：
 
@@ -439,7 +452,9 @@ node test-smoke.mjs     # 过时：等旧版工具，会失败
 node test-onebot.mjs    # 过时：等旧版工具，会失败
 ```
 
-开发期完整测试集（14 套、600 条断言）在独立测试仓库，尚未并入本仓库，所以 clone 后不能直接跑完整回归。**不要把上面两个过时测试当成当前基线**。
+开发期完整测试集（15 套、610 条断言预期）在独立测试仓库，尚未并入本仓库，所以 clone 后不能直接跑完整回归。**不要把上面两个过时测试当成当前基线**。
+
+2026-12-19：新增 `test-bridge-partner-input.mjs` **10/10 通过**（主人私聊 source 形状/昵称/sentAt/机器人号；群聊、非主人、戳一戳、好友申请通知、出站被拒回注保持原 source；source.kind 变 `user` 后 `isOurInbound`/出站闸门仍正常）。此时 runner 观察值 **564/610、失败套数 1**：`test-qq-contact.mjs` 33/46 的 13 条失败**均为实现前既有**（改动前基线同样是 **554/600、同一套 33/46**，不是本次回归）：涵盖已移除的旧 `approve-group` / `reject-group` 期望及其 flag/KILL/额度/超时、`bridge-qq-contact` action enum、群申请通知，加上 OneBot 数字 id 归一化后的旧字符串 id 断言（history 2 条 + F1 3 条）等；本次未修、也未改任何既有测试。独立 verifier 重跑同值，完整原始日志在 `F:\DSH\work\bridge-partner-input\evidence-verify\09d-real-standalone-qqcontact.txt` 与 `evidence-impl\`。
 
 ## 目录结构
 
@@ -461,6 +476,7 @@ lib/
 └─ t2i/            文字转图
 tools/             dsh-computer.ps1（键鼠）
 vendor/            playwright-core、qrcode-generator
+patches/           dsh-world-core@0.9.1 本地补丁：coreApp diff（源码/编译/d.ts）+ 应用脚本 + 说明
 ```
 
 ## 路线

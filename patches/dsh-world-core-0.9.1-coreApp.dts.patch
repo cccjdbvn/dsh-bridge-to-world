@@ -1,0 +1,30 @@
+diff --git a/packages/core/lib/coreApp.d.ts b/packages/core/lib/coreApp.d.ts
+index 72a8b3c..e1489ea 100644
+--- a/packages/core/lib/coreApp.d.ts
++++ b/packages/core/lib/coreApp.d.ts
+@@ -4,6 +4,7 @@ import { type UserMessage } from '@deepseek-ai/dsh-llm';
+ import type { Session } from '@deepseek-ai/dsh-session';
+ import type { ToolGuard } from '@deepseek-ai/dsh-tools';
+ import z from '@deepseek-ai/schemastery';
++import { type SpeakerIdentity } from './channelIdentity.ts';
+ import { createHomeApply } from './console/homeApply.ts';
+ import { type MemoryAccess } from './console/memoryAccess.ts';
+ import { type ConsoleActions, type ExtraConsoleRoute } from './console/routes.ts';
+@@ -365,6 +366,17 @@ export interface WorldCoreOptions {
+     createRuntimeHooks?(core: WorldCoreHandle): WorldCoreRuntimeHooks;
+     createLifeExtension?(core: WorldCoreHandle, env: WorldCoreLifeEnv): WorldCoreLifeExtension;
+ }
++/**
++ * BRIDGE-PARTNER-20261219（dsh-world-core 0.9.1 本地补丁）：
++ * dsh-bridge-to-world 注入的主人私聊带 `{ kind:'user', bridgeInput:true, identity, sentAt? }`。
++ * 只认这个 marker（原生 QQ/微信 identity 没有它，不能重复计数），identity 必须过世界的
++ * speakerIdentity 校验；私人聊天与 partnerAccounts 由 life.contact.receive 自己再判。
++ * `sentAt` 是 ISO 字符串时转成毫秒；缺失或非法返回 undefined（调用方用入库时间）。
++ */
++export declare function bridgePartnerInput(source: unknown): {
++    identity: SpeakerIdentity;
++    sentAt?: number;
++} | undefined;
+ /**
+  * Shared digital-life core assembly used by both standalone `dsh-world-core` and full `dsh-world`.
+  * Her world runs only after her partner presses start in the world console, and stops when they press stop.

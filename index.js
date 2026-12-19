@@ -152,6 +152,54 @@ const PACKAGE = 'dsh-bridge-to-world'
 export function injectedMessageSource(legacy) {
   return legacy ? { kind: 'plugin', plugin: PLUGIN_TAG } : { kind: `plugin:${PACKAGE}` }
 }
+
+/**
+ * 只对「OneBot 消息事件映射出来的主人私聊」生成 dsh-world 可识别的伴侣输入 source
+ * （BRIDGE-PARTNER-20261219 · 方案 5）。返回 null = 不改 source，调用方沿用 injectedMessageSource。
+ *
+ * 世界侧 `agent/inbox/inserted` 只对 `kind === 'user' && bridgeInput === true && identity` 的消息
+ * 走新的 `life.contact.receive` 分支；identity 还必须通过世界的 speakerIdentity 校验
+ * （channel/accountId/conversationId/speakerId 必填、无控制字符，speakerId 以 `qq:` 开头）。
+ *   - 群聊（msg.groupId）永不进入；
+ *   - 只在「生效配置的 ownerIds 含发送者」且「有真实机器人 QQ」时启用；
+ *   - speakerId 固定 `qq:<主人QQ>`（世界的 partnerAccounts 也按这个键比对）；
+ *   - sentAt 只在 QQ 消息时间合法时带；昵称可选（清洗控制字符、≤256 字符）。
+ * 戳一戳 / QQ 申请通知 / 出站被拒回注 / 上下文图片附加都不是这里的来源（它们不满足
+ * viaOneBotMessage，或不经由这条调用），makeMessage 默认 source 仍是 injectedMessageSource。
+ */
+export function partnerInboundSource(msg, settings) {
+  if (!msg || typeof msg !== 'object') return null
+  if (msg.viaOneBotMessage !== true) return null
+  if (msg.groupId) return null
+  const owner = msg.userId === undefined || msg.userId === null ? '' : String(msg.userId).trim()
+  if (!/^[0-9]+$/.test(owner)) return null
+  const owners = Array.isArray(settings?.ownerIds) ? settings.ownerIds.map((id) => String(id).trim()) : []
+  if (!owners.includes(owner)) return null
+  const accountId = msg.selfId === undefined || msg.selfId === null ? '' : String(msg.selfId).trim()
+  if (!/^[0-9]+$/.test(accountId)) return null
+  const identity = {
+    channel: 'qq',
+    accountId,
+    conversationType: 'private',
+    conversationId: owner,
+    speakerId: `qq:${owner}`,
+  }
+  const rawName = typeof msg.nickname === 'string' ? msg.nickname : ''
+  const speakerName = rawName.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 256)
+  if (speakerName) identity.speakerName = speakerName
+  const source = { kind: 'user', bridgeInput: true, identity }
+  const seconds = Number(msg.time)
+  if (Number.isFinite(seconds) && seconds > 0) {
+    const date = new Date(Math.round(seconds * 1000))
+    if (!Number.isNaN(date.getTime())) source.sentAt = date.toISOString()
+  }
+  return source
+}
+
+/** 入站 QQ 消息的 source：主人私聊用世界可识别的伴侣身份；其余一律沿用原 plugin source。 */
+export function inboundMessageSource(msg, settings, legacy) {
+  return partnerInboundSource(msg, settings) ?? injectedMessageSource(legacy)
+}
 /** 包名：与 `client/client.js` 里 `__ModuleLoader__.load({id})` 的值必须一致。 */
 const PACKAGE_NAME = 'dsh-bridge-to-world'
 const MAX_BUFFER = 200
@@ -1474,11 +1522,12 @@ export function apply(ctx, config) {
     return { text: `${head}\n${lines.join('\n')}\n[记录结束]\n\n`, images }
   }
 
-  function makeMessage(text, extraBlocks = []) {
+  function makeMessage(text, extraBlocks = [], source = injectedMessageSource(legacySettings)) {
     return createUserMessage({
       content: [{ type: 'text', text }, ...extraBlocks],
       // v4（0.2.0）拒绝 `kind:'plugin'`；按宿主能力写 producer-owned 形状（见 injectedMessageSource）。
-      source: injectedMessageSource(legacySettings),
+      // 只有 handleInbound 的主人私聊唤醒显式传入伴侣输入 source；其它调用点用默认原形状。
+      source,
     })
   }
 
@@ -2246,7 +2295,7 @@ export function apply(ctx, config) {
     }
     // 包一层 initiator：WS 回调本身没有发起者，而某些插件会调
     // agents.requireInitiator() 并在无发起者时抛错。
-    const injected = makeMessage(text, imageBlocks)
+    const injected = makeMessage(text, imageBlocks, inboundMessageSource(msg, s, legacySettings))
     lastInjectedMessageId = injected?.id ?? null
 
     // 投递方式（`delivery` 设置）——宿主 loop 的 Agent 有三个现成通道：
@@ -3051,6 +3100,9 @@ export function apply(ctx, config) {
         .trim()
     }
 
+    const eventSelf = event.self_id === undefined || event.self_id === null ? '' : String(event.self_id).trim()
+    const fallbackSelf = selfId === undefined || selfId === null ? '' : String(selfId).trim()
+    const seconds = Number(event.time)
     return {
       text: text.trim(),
       userId,
@@ -3062,6 +3114,11 @@ export function apply(ctx, config) {
       images,
       files,
       voices,
+      // BRIDGE-PARTNER-20261219：只有 OneBot message 事件映射出来的 msg 才带这三个字段；
+      // 戳一戳等 notice 入站没有 viaOneBotMessage → 不会成为伴侣输入 source。
+      viaOneBotMessage: true,
+      selfId: eventSelf || fallbackSelf,
+      time: Number.isFinite(seconds) && seconds > 0 ? seconds : undefined,
     }
   }
 

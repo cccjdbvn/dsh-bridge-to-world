@@ -1,0 +1,49 @@
+diff --git a/packages/core/src/coreApp.ts b/packages/core/src/coreApp.ts
+index e3762c3..af3b52f 100644
+--- a/packages/core/src/coreApp.ts
++++ b/packages/core/src/coreApp.ts
+@@ -9,6 +9,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
+ import z from '@deepseek-ai/schemastery';
+ import { canonicalPath, createArchiveSelection, createWorkspaceMembership } from './archiveSelection.ts';
+ import { cfcPartnerInput } from './cfc/partnerInput.ts';
++import { speakerIdentity, type SpeakerIdentity } from './channelIdentity.ts';
+ import { privateMemoryReader } from './cfc/reflection.ts';
+ import { roomDeliveryProof } from './cfc/roomProof.ts';
+ import type { createWorldCfc } from './cfc/world.ts';
+@@ -214,6 +215,24 @@ export interface WorldCoreOptions {
+   createLifeExtension?(core: WorldCoreHandle, env: WorldCoreLifeEnv): WorldCoreLifeExtension;
+ }
+ 
++/**
++ * BRIDGE-PARTNER-20261219（dsh-world-core 0.9.1 本地补丁）：
++ * dsh-bridge-to-world 注入的主人私聊带 `{ kind:'user', bridgeInput:true, identity, sentAt? }`。
++ * 只认这个 marker（原生 QQ/微信 identity 没有它，不能重复计数），identity 必须过世界的
++ * speakerIdentity 校验；私人聊天与 partnerAccounts 由 life.contact.receive 自己再判。
++ * `sentAt` 是 ISO 字符串时转成毫秒；缺失或非法返回 undefined（调用方用入库时间）。
++ */
++export function bridgePartnerInput(source: unknown): { identity: SpeakerIdentity; sentAt?: number } | undefined {
++  if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined;
++  const input = source as { kind?: unknown; bridgeInput?: unknown; identity?: unknown; sentAt?: unknown };
++  if (input.kind !== 'user' || input.bridgeInput !== true || !('identity' in input)) return undefined;
++  try {
++    const identity = speakerIdentity(input.identity);
++    const sentAt = typeof input.sentAt === 'string' ? Date.parse(input.sentAt) : Number.NaN;
++    return Number.isFinite(sentAt) ? { identity, sentAt } : { identity };
++  } catch { return undefined; }
++}
++
+ /**
+  * Shared digital-life core assembly used by both standalone `dsh-world-core` and full `dsh-world`.
+  * Her world runs only after her partner presses start in the world console, and stops when they press stop.
+@@ -431,6 +450,11 @@ export function createWorldCore(ctx: Context, config: CoreConfig, extOptions: Wo
+         }
+       }
+       if (directPartnerInput(message.source)) life.contact?.receive(undefined, text, Date.now());
++      else {
++        // 桥来的主人私聊带 QQ 私人 identity；原生 QQ identity 没有 bridgeInput，不进这里（不重复计数）。
++        const bridged = bridgePartnerInput(message.source);
++        if (bridged) life.contact?.receive(bridged.identity, text, bridged.sentAt ?? Date.now());
++      }
+     }), 'dsh-world partner input');
+ 
+     lifeCtx.effect(() => lifeCtx.on('session/event', (session, event) => {
