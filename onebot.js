@@ -313,6 +313,41 @@ export function createOneBotTransport(options) {
     return socket !== null && socket.readyState === WS_OPEN
   }
 
+  // 【2026-12-19 Napuketto 兼容】纯数字字符串的 id 统一转成 Number 再发。
+  // Napuketto 对 user_id / group_id 做严格类型校验，传 "2993885081" 这种字符串
+  // 直接回 retcode=400 参数校验失败；而本插件的状态里 id 全是字符串。
+  // NapCat 两种都收，所以转成 Number 对两边都安全。
+  const NUMERIC_ID_KEYS = new Set([
+    'user_id',
+    'group_id',
+    'message_id',
+    'target_id',
+    'discuss_id',
+    'sender_id',
+    'user',
+    'group',
+  ])
+  const ID_LIST_KEYS = new Set(['user_ids', 'group_ids', 'message_ids'])
+
+  function toIdNumber(value) {
+    if (typeof value !== 'string') return value
+    if (!/^\d{1,15}$/.test(value)) return value
+    const n = Number(value)
+    return Number.isSafeInteger(n) ? n : value
+  }
+
+  function normalizeParams(value) {
+    if (Array.isArray(value)) return value.map(normalizeParams)
+    if (value === null || typeof value !== 'object') return value
+    const out = {}
+    for (const [key, entry] of Object.entries(value)) {
+      if (NUMERIC_ID_KEYS.has(key)) out[key] = toIdNumber(entry)
+      else if (ID_LIST_KEYS.has(key) && Array.isArray(entry)) out[key] = entry.map(toIdNumber)
+      else out[key] = normalizeParams(entry)
+    }
+    return out
+  }
+
   /**
    * 发一个 OneBot action 并等待 echo 回包。
    * 未连接时抛错——上层据此决定“出站丢弃”还是“排队”。
@@ -328,7 +363,7 @@ export function createOneBotTransport(options) {
       }, echoTimeoutMs)
       pending.set(echo, { resolve, reject, timer })
       try {
-        socket.send(JSON.stringify({ action, params, echo }))
+        socket.send(JSON.stringify({ action, params: normalizeParams(params), echo }))
         status.sent += 1
       } catch (error) {
         clearTimeout(timer)

@@ -1,5 +1,12 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-19 兼容 Napuketto 协议端：能力探测、参数归一化、出站失败记账
+
+- **协议端能力探测**：新增 `missingActions` 集合与 `callIfSupported(action, params)`。NapCat 之外的实现可能不实现 `send_qzone_msg` 这类动作并回「未知动作」（`retcode` 404/1404 或 unsupported 文案）；命中一次就记下，后续同类调用直接短路，不再逐次撞墙。`bridge-qzone-post` 改用该探测，缺动作时返回 `{ok:false, reason:'unsupported', 说:…}`，说明空间读取/评论走 Web 接口不受影响。
+- **OneBot 参数类型归一化**：`onebot.js` 的 `call()` 出口新增 `normalizeParams()`，把 `user_id` / `group_id` / `message_id` / `target_id` / `discuss_id` / `sender_id` / `user` / `group` 里 1–15 位纯数字字符串转成 Number，`user_ids` / `group_ids` / `message_ids` 数组逐个转。原因：Napuketto 对 id 做严格类型校验，传字符串直接 `retcode=400 参数校验失败`，而插件状态里的 id 全是字符串；NapCat 两种都收，转换后对两边都安全。
+- **出站失败进台账**：`sendToQQ()` 原来的 `catch` 只打一行 `logger.warn`，账本空白，出站失败成了「会话说有回、QQ 里没有、台账也没有」的无头案。现在异常写进 `dropped`（`reason:'send-failed'` + `error` 详情 + `destination`），并 `notifyDropToSession()` 回注会话；`dropReasonText()` 增加 `send-failed` 文案，`dropped` 明细新增 `error` 字段。
+- **验证**：Napuketto 0.16.0 + loader 0.21.0 实测，私聊/群聊两条出站路径（`[QQ]` 标记块与 `bridge-qq-send` 工具）均通，outbox 正常记账；`send_qzone_msg` / `send_poke` / `get_group_notice` 三个缺动作返回 `unsupported` 而不是抛错。NapCat 侧回归未发现行为变化。
+
 ## 未发布 — 2026-12-18 发布准备：仓库改名 dsh-bridge-to-world、README 标注待测试功能
 
 - **GitHub 仓库改名**：`dsh-qq-bridge` → `dsh-bridge-to-world`；本地 `origin`、`package.json` 的仓库地址、README 安装命令和 awesome 条目统一到 `cccjdbvn/dsh-bridge-to-world`（保留原始 MIT 版权与作者署名）。

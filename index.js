@@ -3475,7 +3475,21 @@ export function apply(ctx, config) {
             text,
           })
         })
-        .catch((e) => logger.warn(`sendToQQ failed: ${e?.message ?? e}`))
+        // 【2026-12-19】原来异常只写一行 logger.warn，账本里什么都不留，
+        // 出站失败就成了「会话说有回、QQ 里没有、台账也没有」的无头案。
+        // 现在把异常也记进丢弃台账，并回注会话。
+        .catch((e) => {
+          const detail = e?.message ?? String(e)
+          logger.warn(`sendToQQ failed: ${detail}`)
+          recordDropped({
+            via,
+            reason: 'send-failed',
+            error: detail,
+            destination: origin ?? state.lastDestination,
+            sessionId: session.id,
+          })
+          notifyDropToSession(session.id, { via, reason: 'send-failed', error: detail })
+        })
     }
   }))
 
@@ -3513,6 +3527,7 @@ export function apply(ctx, config) {
       reason: String(entry.reason ?? 'unknown'),
       limit: entry.limit ?? null,
       length: entry.length ?? null,
+      error: entry.error ?? null,
       destination: entry.destination ?? null,
       sessionId: entry.sessionId ?? null,
     })
@@ -3521,11 +3536,14 @@ export function apply(ctx, config) {
   }
 
   /** 出站被拒原因 → 给模型看的中文说明。 */
-  function dropReasonText(reason) {
+  function dropReasonText(reason, info) {
     if (reason === 'too-long') return 'too-long（正文超过出站字数上限，一条都没有发出）'
     if (reason === 'not-connected') return 'not-connected（OneBot 传输未连接）'
     if (reason === 'no-destination') return 'no-destination（没有已知的发送目的地）'
     if (reason === 'empty') return 'empty（去完 Markdown 后正文为空）'
+    if (reason === 'send-failed') {
+      return `send-failed（协议端拒收或发送出错）${info?.error ? '：' + info.error : ''}`
+    }
     return String(reason)
   }
 
@@ -3542,7 +3560,7 @@ export function apply(ctx, config) {
    */
   function notifyDropToSession(sessionId, info) {
     const text =
-      `[QQ 出站被拒] 本条（${info.via}）未发到 QQ。原因：${dropReasonText(info.reason)}。` +
+      `[QQ 出站被拒] 本条（${info.via}）未发到 QQ。原因：${dropReasonText(info.reason, info)}。` +
       (info.reason === 'too-long' ? `实际 ${info.length} 字，上限 ${info.limit} 字。缩短后可重发。` : '')
     const agent = sessionId && typeof ctx.agents?.get === 'function' ? ctx.agents.get(sessionId) : undefined
     if (!agent || typeof agent.inject !== 'function') {
@@ -3831,6 +3849,27 @@ export function apply(ctx, config) {
     },
   }))
 
+  // 协议端能力探测。NapCat 之外的实现对 send_qzone_msg 这类动作可能直接不实现，
+  // 服务端会回「未知动作」；命中一次就记下来，后续同类调用直接短路，不再逐次去撞。
+  const missingActions = new Set()
+  function isMissingActionError(error) {
+    const retcode = Number(error?.retcode ?? error?.data?.retcode ?? NaN)
+    if (retcode === 404 || retcode === 1404) return true
+    const text = String(error?.message ?? error ?? '')
+    return /未知动作|不支持的动作|unsupported action|not implemented/i.test(text)
+  }
+  async function callIfSupported(action, params) {
+    if (missingActions.has(action)) return { supported: false }
+    try {
+      return { supported: true, data: await transport.call(action, params) }
+    } catch (error) {
+      if (!isMissingActionError(error)) throw error
+      missingActions.add(action)
+      logger.warn(`协议端没有实现 ${action}，后续调用跳过`)
+      return { supported: false }
+    }
+  }
+
   // ── QQ 空间说说 ─────────────────────────────────────────────────────────────
   //
   // 2026-10-28 定：不走「每轮再问一次模型」，也不用骰子。本鲸想发就调一次。
@@ -3843,7 +3882,7 @@ export function apply(ctx, config) {
       '发一条 QQ 空间说说（Qzone）。只管发说说，不会给任何人发聊天消息。' +
       'content 是正文；images 可选（file:// / http(s):// / base64://），NapCat 会自动上传；' +
       'visibility 可选 all（所有人，默认）/ friends（好友）/ self（仅自己可见）。' +
-      '返回 tid；发失败会给出原因，不会假装发过。',
+      '返回 tid；当前协议端没实现这个动作时会明确说「不支持」，发失败会给出原因，不会假装发过。',
     parameters: {
       content: { type: 'string', required: true, description: '说说正文' },
       images: { type: 'array', items: { type: 'string' }, description: '配图（可选，0~9 张）' },
@@ -3862,7 +3901,19 @@ export function apply(ctx, config) {
         .map((x) => String(x ?? ''))
         .filter((x) => x !== '')
       try {
-        const res = await transport.call('send_qzone_msg', { content, images, ugc_right })
+        const outcome = await callIfSupported('send_qzone_msg', { content, images, ugc_right })
+        if (!outcome.supported) {
+          return JSON.stringify(
+            {
+              ok: false,
+              reason: 'unsupported',
+              说: '当前协议端没有 send_qzone_msg 这个动作，说说没发出去。空间读取、评论、回复走的是 Web 接口，不受影响。',
+            },
+            null,
+            2,
+          )
+        }
+        const res = outcome.data
         const tid = String(res?.tid ?? res?.data?.tid ?? '')
         logger.info(`qzone 发了一条说说 tid=${tid} 字数=${[...content].length} 图=${images.length}`)
         recordOutbox({
