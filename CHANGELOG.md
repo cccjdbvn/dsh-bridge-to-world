@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-19 QQ 侧四项真机验证：消息历史、写闸、参数闸门、申请通知渲染
+
+- **环境**：Napuketto 0.16.0 + loader 0.21.0，账号在线，走插件自带的 `createOneBotTransport`（含 `normalizeParams`），连接 `ws://127.0.0.1:3101`。全部只读，没有对真实账号做写操作。
+- **结果 32/32 通过**：消息历史 8 项（私聊白名单、两个群白名单、非白名单 `not-allowed` 且零 OneBot 调用、`both-targets`、`bad-count` 两次）、写闸 13 项（默认额度、首次放行、`commit` 后额度 +1、最小间隔 `gap`、过间隔放行、头像额度 2 次后 `quota`、额度 0 表示不限、KILL 全停、无收据不算重复、收据后 `duplicate`、收据可查、单动作 `busy`、`reset` 只清失败）、参数闸门 7 项（主人号 `owner-protected`、非法号 `bad-userId`、`need-flag` 两次、未知 action、`ledger` 可读、KILL 下零调用）、申请通知 4 项（`flag` 映射、`[QQ 申请]` 前缀、声明不自动处理、群号渲染）。
+- **真机账本取证**：`$DSH_HOME/bridge-to-world-qq/receipts.jsonl` 里有 2026-12-18 的两条成功收据——`set-remark`（回读 `remark-matched`）与 `approve-friend`（`flag: 1797602108`，回读好友列表已含此人）。这两项从此算已验证，README 的待测试口径同步下调。
+- **发现**：Napuketto 对 `get_friend_msg_history` / `get_group_msg_history` 的 `user_id` / `group_id` 同样做严格类型校验，传字符串直接 `retcode=1400`。插件 `onebot.js` 的 `normalizeParams()` 已覆盖这层，所以工具侧无感；这也说明该归一化不是只服务 `send_*`。
+- **仍未验证**：删好友、改头像、群申请 `approve-group` / `reject-group`、`reject-friend`、申请通知在目标会话里的真实呈现（F2）、写闸收据跨日口径（R1）。这几项需要真实待处理申请、可牺牲的账号或用户点头，未擅自执行。
+
 ## 未发布 — 2026-12-19 README 重写：按「是什么 → 跑起来 → 怎么运作 → 参考表」重排
 
 - **结构重排**：旧版是一篇 600 多行的长文，功能、原理、历史、逐 action 细节混在一起。新版固定为 15 节：能力一览 → 快速开始 → 唤醒策略 → 出站 → 消息处理 → 上网与看片 → 电脑操控 → 写闸与安全边界 → 设置项 → 上下文上限 → 工具一览 → 已知限制 → 测试 → 目录结构 → 路线，顶部带锚点目录。
