@@ -1,5 +1,14 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-19 好友申请真机打通 + 白名单联动（同意加、删除移）
+
+- **先定位了 Napuketto 的上游 bug**：`set_friend_add_request` 对任何 flag 都回 `retcode=102 未找到对应的好友请求`。根因在 kernel 0.20.11 的 `getBuddyReqList()`：它 `await service.getBuddyReq()` 再读 `raw.buddyReqs`，但 QQNT 这个方法是**事件式**的，数据从 `Buddy/onBuddyReqChange` 回调返回（NapCat 用 `callNormalEventV2` 同款做法），直接 await 只能拿到空壳，待处理列表恒为空。事件侧的 `reqTime` 实测是字符串（`parseBuddyReqItem` 也强制要求 string），所以桥传回的 flag 类型没问题，问题只在“取列表”这一步。
+- **本地补丁**：给 kernel 的 `getBuddyReqList()` 改成「临时挂一次性 `onBuddyReqChange` 监听 → 调 `getBuddyReq()` → 等回调（3 秒超时）→ 归一化 `{buddyReqs}` 或数组」，旧路径保留兜底。补丁文件同目录留了 `index.mjs.bak-friendapprove`。升级 Napuketto 会覆盖补丁，需要重打；上游 main 目前仍是原写法。
+- **好友申请两个方向都真机通过**（Napuketto + QQ 9.9.37）：拒绝 `flag 1797659244` 回执 `status:ok`；同意 `flag 1797659617`（`2635714738`，备注「夏生」）`verifiedReason: friend-list`。
+- **新增白名单联动**：`approve-friend` 在好友列表回读确认后，自动把对方加进 `whitelist`；`delete-friend` 在回读确认删除后，自动把对方移出 `whitelist`。两个方向都只认「回读确认」：没给 `userId`、回读失败、回读没确认都不动白名单。结果体新增 `whitelist: {ok, added|removed, already, userId, count}`，`说` 里也写清楚。注入方式是 `createQQContact({ addWhitelist, removeWhitelist })`，宿主没注入就静默跳过。
+- **真机链路**：同意后白名单 10 → 11，删除后 11 → 10，收据备注里都有原文（`已把 QQ 2635714738 加入私聊白名单（现有 11 个）` / `…从私聊白名单移除（现有 10 个）`）。离线单测另覆盖「已存在不重复加」「本来不在不动」「写入抛错只回报」三种分支。
+- **README 口径同步**：测试状态表把拒绝、申请通知呈现改为已验证，新增白名单联动的两行；已知限制新增 Napuketto 补丁说明与「手动在 QQ 客户端处理的好友变动不触发联动」。
+
 ## 未发布 — 2026-12-19 移除群申请处理（只做私聊侧的好友申请）
 
 - **`bridge-qq-contact` 从 7 类写降到 5 类**：`approve-group` / `reject-group` 从动作表、写闸分池、参数校验、执行分支里一并删除。传入这两个动作现在统一回 `bad-action`，零 OneBot 调用。

@@ -7,10 +7,10 @@
 **English**: Bridge one fixed DSH session to QQ via OneBot, keeping its context. Fail-closed whitelist, @/nickname/poke always wake, everything else is recorded until a sampling probability hits or a follow-up window is opened. From v0.2.0 it can also browse the web, watch Bilibili/Douyin and read QQ Zone; frames arrive as real images.
 
 - 设计：[`DESIGN.md`](./DESIGN.md)｜真机实录与里程碑：[`HANDOVER.md`](./HANDOVER.md)｜变更：[`CHANGELOG.md`](./CHANGELOG.md)
-- 版本 **v0.4.0**，其后有未发布改动（含**待测试**功能）
+- 版本 **v0.4.0**，其后有未发布改动（QQ 侧动作已全部真机验证）
 - 已在 **Windows 10 + NapCat Shell + 真实 QQ** 上端到端跑通；协议端另外实测过 **Napuketto**
 
-> ⚠️ **部分待测试**：QQ 消息历史、改好友备注、删好友、同意好友申请、改头像、QQ 写闸的额度与幂等、跨日切分均已在真机或注入时钟下验证；**拒绝好友申请、申请通知的会话呈现**仍待验证。群申请已不再支持（`approve-group` / `reject-group` 已移除）。已知问题：申请通知到达后，排队中的真实 QQ 回复在 `idle` / `delivery: "followup"` 下可能被静默丢弃；写闸收据的跨日口径未定稿。详见[测试状态](#测试状态)。
+> ℹ️ **测试状态**：QQ 侧动作（消息历史、改备注、删好友、同意/拒绝好友申请、改头像、白名单联动）都已在真机上验证，协议端分别用过 NapCat 与 Napuketto；QQ 写闸的额度与幂等、跨日切分另有本地断言与注入时钟覆盖。群申请已不再支持（`approve-group` / `reject-group` 已移除）。已知问题：申请通知到达后，排队中的真实 QQ 回复在 `idle` / `delivery: "followup"` 下可能被静默丢弃。详见[测试状态](#测试状态)。
 
 ## 目录
 
@@ -25,14 +25,16 @@
 | QQ 消息历史 `bridge-qq-history` | 真机（Napuketto）私聊与两个群白名单都能读；非白名单返回 `not-allowed` 且零 OneBot 调用；`both-targets`、`bad-count` 均正确拒绝 | ✅ 已验证 |
 | 改好友备注 `set-remark` | 真机成功，`get_friend_list` 回读备注相符（`remark-matched`） | ✅ 已验证 |
 | 删好友 `delete-friend` | 真机成功，回读好友列表确认目标已不在（`friend-list-absent`） | ✅ 已验证 |
-| 同意好友申请 `approve-friend` | 真机成功，回读好友列表已含此人（`friend-list-present`） | ✅ 已验证 |
+| 同意好友申请 `approve-friend` | 真机成功（Napuketto，`flag 1797659617`），回读好友列表已含此人（`verifiedReason: friend-list`） | ✅ 已验证 |
+| 拒绝好友申请 `reject-friend` | 真机成功（Napuketto，`flag 1797659244`），`set_friend_add_request` 回执 `status:ok`；拒绝没有可靠回读 | ✅ 已验证 |
+| 同意后自动加白名单 | 真机：同意 `2635714738` 后 `whitelist` 从 10 个变 11 个，收据备注写明新增；已存在时 `added:false` 不重复加 | ✅ 已验证 |
+| 删好友后自动移出白名单 | 真机：删掉 `2635714738` 后 `whitelist` 从 11 个回到 10 个；本来不在时 `removed:false` 不动 | ✅ 已验证 |
+| 申请通知在会话里的呈现 | 真机：`[QQ 申请]` 通知到达目标会话，会话直接拿通知里的 `flag` 处理成功（同意与拒绝各一次） | ✅ 已验证 |
 | 改头像 `set-avatar` | 真机执行成功（`set_qq_avatar` 已回执）。头像没有可靠回读，`verified` 恒为 `false`，只能人工确认 | ✅ 已验证 |
 | QQ 写闸 | 32 项本地断言：默认额度、额度 0 表示不限、最小间隔、KILL 抢先、收据幂等、单动作锁、`reset` 只清失败收据 | ✅ 已验证 |
 | 写闸跨日口径 | 注入时钟 8 项：23:59:59 仍算当天、00:00:01 切次日、UTC 16:00 等于上海次日 0 点、过 0 点账本清零、昨天同键不再判重复。运行时走同一个 `qqShanghaiDay()` | ✅ 已验证 |
-| 拒绝好友申请 `reject-friend` | 只过了 `need-flag` 参数校验与 `reasonIgnored`；没有真实待处理申请 | ⚠️ 待测试 |
-| 申请通知在会话里的呈现 | `[QQ 申请]` 正文与 `flag` 映射正确；真机通知链路与 F2（通知后排队回复可能被丢弃）未验 | ⚠️ 待测试 |
 
-仍待测试的两项都需要真实待处理申请（flag 由平台下发、过期很快，脚本造不出来）。其余限制见[已知限制](#已知限制)。
+白名单联动的两个方向都只在**回读确认**之后执行：同意要好友列表里真出现这个人，删除要列表里真消失。没给 `userId`、回读失败、回读没确认这三种情况都不会动白名单，只在返回里说明。剩余问题见[已知限制](#已知限制)。
 
 ## 能力一览
 
@@ -88,7 +90,7 @@ NapCat 侧要开的是 **WebSocket 服务器**（不是 HTTP 服务器），允�
 | 协议端 | 状态 |
 |---|---|
 | **NapCat** | 动作齐全，全部功能可用 |
-| **Napuketto**（`@napuketto/cli`） | 收发消息、读空间正常；缺 `send_qzone_msg` / `send_poke` / `get_group_notice` 三个动作（插件做能力探测，返回 `reason: 'unsupported'` 而不是抛错）；对 id 做严格类型校验，插件已在 OneBot 出口把纯数字 id 转成 Number，对 NapCat 无影响 |
+| **Napuketto**（`@napuketto/cli`） | 收发消息、读空间、好友申请同意/拒绝、联系人管理正常；缺 `send_qzone_msg` / `send_poke` / `get_group_notice` 三个动作（插件做能力探测，返回 `reason: 'unsupported'` 而不是抛错）；对 id 做严格类型校验，插件已在 OneBot 出口把纯数字 id 转成 Number，对 NapCat 无影响。**注意**：0.20.11 的 `getBuddyReqList()` 有上游 bug，好友申请动作会恒回 102，需要打本地补丁（见[已知限制](#已知限制)） |
 
 ### 3. 写配置
 
@@ -269,6 +271,7 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 - **消息历史** `bridge-qq-history`（只读）：`groupId` 与 `userId` 二选一，`count` 1–50，可选 `messageSeq`。范围限于白名单 ∪ 唤醒名单，越界返回 `not-allowed` 且零 OneBot 调用；单条 500 字、总量 6000 字上限，超了标 `truncated`。
 - **申请通知**：只对好友申请（`request_type='friend'`）发通知（来源 QQ 号、附言、`flag`）；群申请事件直接忽略，只留一行日志。**只是通知**：不自动同意/拒绝、不改目的地、不自动发消息；正文前缀 `[QQ 申请]` 让闸门认出这不是 QQ 唤醒轮。
 - **处理** `bridge-qq-contact`：同意/拒绝好友申请、`delete-friend`、`set-remark`、`set-avatar`，全部先过 QQ 写闸。**群申请不再支持**：`approve-group` / `reject-group` 已移除，群邀请与加群申请请在 QQ 客户端处理。`flag` 必填且必须原样用事件里的值；`set-avatar` 的 `file` 只允许存在的本地文件或 http(s) URL；能回读的会回读（`verified` 只在真读通时为 `true`），不能回读的如实给 `verified:false`。
+- **白名单联动**：`approve-friend` 回读确认已加为好友后，自动把对方 QQ 号写进私聊白名单 `whitelist`；`delete-friend` 回读确认已删除后，自动把对方从 `whitelist` 移出。两边都只改自己那一份设置文件，已在/不在就跳过，写失败只在返回的 `whitelist` 字段里报错、不影响主动作。返回体多一个 `whitelist: {ok, added|removed, already, userId, count}` 方便核对。
 
 ### 看图、听写与音频
 
@@ -398,7 +401,7 @@ QQ 侧没有人能点“同意”，因此：
 | `bridge-qq-sticker` | 始终 | 表情包 `list` / `save` / `send` |
 | `bridge-qq-listen` | 始终 | 会话跟随窗口开关 |
 | `bridge-qq-history` | 始终 | QQ 消息历史（只读，白名单内） |
-| `bridge-qq-contact` | 始终 | 好友申请处理 + 联系人管理 + `ledger`（拒绝申请待测试；群申请不支持） |
+| `bridge-qq-contact` | 始终 | 好友申请处理 + 联系人管理 + `ledger`（同意后自动加白名单、删好友后自动移出；群申请不支持） |
 | `bridge-web-read` / `bridge-web-search` | `webEnabled` | 网页阅读 / 必应搜索 |
 | `bridge-bilibili` | `bilibiliEnabled` | B 站 14 个 action |
 | `bridge-douyin` | 始终 | 抖音全部 action（写动作受写闸约束） |
@@ -421,7 +424,8 @@ QQ 侧没有人能点“同意”，因此：
 - **一次最多送 6 张图**，要更细就分几次点名。
 - **听写默认最多 10 分钟**（CPU），`small` 模型对带背景音乐的口语会混进繁体字；要更准换 `medium`，代价是慢数倍。
 - **画面是几个瞬间，不是连续视频**：别把“看过这几帧”当成“看完了”。
-- **拒绝好友申请未真机验证**：`reject-friend` 只过了参数校验与写闸。缺的是一次真实待处理的好友申请。群申请不在此列——桥已经不处理群申请。
+- **Napuketto 0.20.11 的 `set_friend_add_request` 恒失败（上游 bug，已给本地补丁）**：kernel 的 `getBuddyReqList()` 直接 `await getBuddyReq()` 取 `buddyReqs`，但 QQNT 的 `getBuddyReq` 是事件式方法，数据从 `onBuddyReqChange` 回调返回（NapCat 用 `callNormalEventV2` 同款做法）。结果是待处理列表永远为空，任何 `flag` 都回 `retcode=102 未找到对应的好友请求`。本地补丁改成临时监听一次回调再匹配；升级 Napuketto 会被覆盖，需要重打。
+- **同意/删除好友时的白名单联动只覆盖桥自己那一份设置**：手动在 QQ 客户端处理的好友变动不会触发，白名单要自己改。
 - 所有真机结论来自 **Windows 10 + NapCat Shell + OneBot v11 + Edge**，其它平台未验证。
 
 ## 测试

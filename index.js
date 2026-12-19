@@ -690,6 +690,58 @@ export function apply(ctx, config) {
     settingsFileCache = { mtimeMs: -1, values: {} } // 让下次读取重新加载
   }
 
+  /**
+   * 同意好友申请后自动加白名单（`whitelist` = 可唤醒的私聊 QQ 号）。
+   *
+   * 只写本机设置文件（0.2.0 的文件模型）；已在里面就不动，返回 added=false。
+   * 老模型（settings 命名空间）下额外试一次 `ctx.settings.set`，失败不影响主流程。
+   */
+  function addWhitelistQq(userId) {
+    const id = String(userId ?? '').trim()
+    if (!/^\d{5,15}$/.test(id)) return { ok: false, added: false, userId: id, error: 'bad-userId' }
+    try {
+      const current = (readSettings().whitelist ?? []).map(String)
+      if (current.includes(id)) return { ok: true, added: false, already: true, userId: id, count: current.length }
+      const merged = [...current, id]
+      writeSettingsFile({ ...readSettingsFile(), whitelist: merged })
+      if (legacySettings) {
+        try {
+          ctx.settings.set?.(NS, { whitelist: merged })
+        } catch {
+          /* 老模型写不进去也不影响文件那一份 */
+        }
+      }
+      return { ok: true, added: true, already: false, userId: id, count: merged.length }
+    } catch (error) {
+      return { ok: false, added: false, userId: id, error: String(error?.message ?? error) }
+    }
+  }
+
+  /**
+   * 删除好友后把对方移出私聊白名单（与 addWhitelistQq 对称）。
+   * 不在里面就不动，返回 removed=false / already=true。
+   */
+  function removeWhitelistQq(userId) {
+    const id = String(userId ?? '').trim()
+    if (!/^\d{5,15}$/.test(id)) return { ok: false, removed: false, userId: id, error: 'bad-userId' }
+    try {
+      const current = (readSettings().whitelist ?? []).map(String)
+      if (!current.includes(id)) return { ok: true, removed: false, already: true, userId: id, count: current.length }
+      const merged = current.filter((v) => v !== id)
+      writeSettingsFile({ ...readSettingsFile(), whitelist: merged })
+      if (legacySettings) {
+        try {
+          ctx.settings.set?.(NS, { whitelist: merged })
+        } catch {
+          /* 老模型写不进去也不影响文件那一份 */
+        }
+      }
+      return { ok: true, removed: true, already: false, userId: id, count: merged.length }
+    } catch (error) {
+      return { ok: false, removed: false, userId: id, error: String(error?.message ?? error) }
+    }
+  }
+
   /** 只认 schema 里有的键 —— 接口不写白名单之外的任何东西。 */
   function knownSettingKeys() {
     return new Set(Object.keys(BridgeSettings?.dict ?? {}))
@@ -2490,6 +2542,8 @@ export function apply(ctx, config) {
         call: (action, params) => transport.call(action, params),
         gate: qqGate,
         readSettings,
+        addWhitelist: (userId) => addWhitelistQq(userId),
+        removeWhitelist: (userId) => removeWhitelistQq(userId),
         logger,
       })
     } catch (error) {
@@ -3811,7 +3865,9 @@ export function apply(ctx, config) {
       '**群申请不再支持**（approve-group / reject-group 已移除，群里的事请直接在 QQ 客户端处理）。' +
       'action=approve-friend|reject-friend 必须带 request 事件里收到的 flag（不能猜）；' +
       'approve-friend 可带 remark（可带 userId，用于 get_friend_list 回读确认）。' +
+      '同意成功（好友列表回读有此人）后，会自动把对方 QQ 号加进私聊白名单 whitelist（已在里面就不重复加），返回 whitelist 字段说明加没加。' +
       'action=delete-friend 必带纯数字 userId（ownerIds 里的主人号一律拒绝），删后用 get_friend_list 回读确认消失才算 verified；' +
+      '确认消失后会自动把对方从私聊白名单 whitelist 里移除（本来不在就不动），返回 whitelist 字段说明移没移。' +
       'action=set-remark 必带 userId+remark，回读备注相符才算 verified；' +
       'action=set-avatar 的 file 只允许 F:\\DSH\\work 或 F:\\download 下存在的本地文件，或 http(s):// URL（无可靠回读 → verified:false）；' +
       "action=ledger 查写闸状态（caps/kill/最近收据），带 reset 只清该键最近一条 failed/unknown 收据（成功收据不可删）。",
@@ -3832,7 +3888,7 @@ export function apply(ctx, config) {
       },
       userId: {
         type: 'string',
-        description: 'delete-friend / set-remark 必填的纯数字 QQ 号；approve-friend 可选（给了就用 get_friend_list 回读确认）。',
+        description: 'delete-friend / set-remark 必填的纯数字 QQ 号；approve-friend 可选（给了就用 get_friend_list 回读确认，确认后自动加私聊白名单；删好友确认消失后自动移出白名单）。',
       },
       file: {
         type: 'string',
