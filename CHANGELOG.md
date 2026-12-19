@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-19 移除群申请处理（只做私聊侧的好友申请）
+
+- **`bridge-qq-contact` 从 7 类写降到 5 类**：`approve-group` / `reject-group` 从动作表、写闸分池、参数校验、执行分支里一并删除。传入这两个动作现在统一回 `bad-action`，零 OneBot 调用。
+- **`lib/qq/request.js` 只认好友申请**：`mapOneBotRequest()` 对 `request_type='group'` 直接返回 `null`；`renderQQRequestNotice()` 去掉群分支（申请人、群号、`sub_type` 与 `approve-group / reject-group` 提示）。群申请到达时 `index.js` 只打一行「群申请已停用，忽略」，不改目的地、不注入会话。
+- **文案与设置说明同步**：`qqRequestPerDay` / `qqRequestMinGapSec` 的描述从「好友/群申请」改为「好友申请」；写闸 `request` 池标签改成「好友申请处理」，额度文案里也不再出现群。
+- **没有动的部分**：群聊收发、`groupWhitelist`、`atOnlyInGroup`、群消息历史、群名缓存全部保留。这次只砍「群申请」这一条线。
+- **冒烟**：动作表 6 项、写动作 5 项、群申请事件映射为 `null`、`approve-group` / `reject-group` 回 `bad-action`、好友同意与拒绝走的 `set_friend_add_request` 参数正确（拒绝不带 `reason`）、通知正文不再出现「群申请」。
+
 ## 未发布 — 2026-12-19 QQ 写动作补齐真机验证：删好友、改头像、跨日切分
 
 - **删好友真机通过**：`delete-friend` 对 `2635714738` 执行成功，`get_friend_list` 回读确认目标已不在列表（`friend-list-absent`），收据 `verified: true`。

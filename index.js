@@ -220,8 +220,8 @@ export const Config = Schema.object({
   qzoneCommentPerHour: Schema.number().default(10).description('空间写操作每小时上限，默认 10 条；签名另有每天 1 次的硬限制。'),
   // ── QQ 申请/联系人 + QQ 写闸（T-20261217-13）──────────────────────────────
   // KILL 文件在 $DSH_HOME/bridge-to-world-qq/KILL；下列额度 0 = 不限。
-  qqRequestPerDay: Schema.number().default(20).description('QQ 好友/群申请处理（同意/拒绝合计）每天最多几次（0 = 不限；要停用请用 KILL 文件）。'),
-  qqRequestMinGapSec: Schema.number().default(5).description('QQ 两次好友/群申请处理之间最短隔多少秒（默认 5；0 = 不限制）。'),
+  qqRequestPerDay: Schema.number().default(20).description('QQ 好友申请处理（同意/拒绝合计）每天最多几次（0 = 不限；要停用请用 KILL 文件）。'),
+  qqRequestMinGapSec: Schema.number().default(5).description('QQ 两次好友申请处理之间最短隔多少秒（默认 5；0 = 不限制）。'),
   qqFriendDeletePerDay: Schema.number().default(5).description('QQ 每天最多删除几个好友（0 = 不限；要停用请用 KILL 文件）。'),
   qqFriendDeleteMinGapSec: Schema.number().default(60).description('QQ 两次删除好友之间最短隔多少秒（默认 60；0 = 不限制）。'),
   qqRemarkPerDay: Schema.number().default(30).description('QQ 每天最多改几次好友备注（0 = 不限；要停用请用 KILL 文件）。'),
@@ -316,8 +316,8 @@ const BridgeSettings = Schema.object({
   qzoneCommentPerHour: Schema.number().default(10).description('空间写操作每小时上限，默认 10 条；签名另有每天 1 次的硬限制。'),
   bilibiliEnabled: Schema.boolean().default(true).description('B站功能总开关：登录、搜索、推荐、视频信息、字幕、评论草稿。'),
   // ── QQ 写闸（T-20261217-13）：额度/间隔数值都在这里，改完立即生效；0 = 不限 ──
-  qqRequestPerDay: Schema.number().default(20).description('QQ 好友/群申请处理（同意/拒绝合计）每天最多几次（0 = 不限；要停用请用 KILL 文件）。'),
-  qqRequestMinGapSec: Schema.number().default(5).description('QQ 两次好友/群申请处理之间最短隔多少秒（默认 5；0 = 不限制）。'),
+  qqRequestPerDay: Schema.number().default(20).description('QQ 好友申请处理（同意/拒绝合计）每天最多几次（0 = 不限；要停用请用 KILL 文件）。'),
+  qqRequestMinGapSec: Schema.number().default(5).description('QQ 两次好友申请处理之间最短隔多少秒（默认 5；0 = 不限制）。'),
   qqFriendDeletePerDay: Schema.number().default(5).description('QQ 每天最多删除几个好友（0 = 不限；要停用请用 KILL 文件）。'),
   qqFriendDeleteMinGapSec: Schema.number().default(60).description('QQ 两次删除好友之间最短隔多少秒（默认 60；0 = 不限制）。'),
   qqRemarkPerDay: Schema.number().default(30).description('QQ 每天最多改几次好友备注（0 = 不限；要停用请用 KILL 文件）。'),
@@ -2786,10 +2786,11 @@ export function apply(ctx, config) {
       return
     }
 
-    // QQ 好友/群申请（OneBot request 事件）：**只通知目标会话**，由她显式调
+    // QQ 好友申请（OneBot request 事件）：**只通知目标会话**，由她显式调
     // bridge-qq-contact 处理。不走 handleInbound / decide：申请人通常不在白名单，
     // 而且入站路径会改 lastDestination、把这一轮标成 QQ 来源 → 后面会自动往 QQ 发消息。
     // 申请不是聊天消息，这几样都不能发生（验收单 T-20261217-13）。
+    // 群申请已停用：request_type='group' 在这里直接忽略，只留一行日志。
     if (event.post_type === 'request') {
       await handleQQRequest(event)
       return
@@ -2837,8 +2838,9 @@ export function apply(ctx, config) {
   async function handleQQRequest(event) {
     const request = mapOneBotRequest(event)
     if (!request) {
-      logger.info(`未适配的 request：request_type=${event?.request_type ?? '?'}`)
-      return { delivered: false, reason: 'unsupported-request' }
+      const type = event?.request_type ?? '?'
+      logger.info(type === 'group' ? '群申请已停用，忽略（request_type=group）' : `未适配的 request：request_type=${type}`)
+      return { delivered: false, reason: type === 'group' ? 'group-request-disabled' : 'unsupported-request' }
     }
     const noticeText = renderQQRequestNotice(request)
     let agent
@@ -3290,7 +3292,7 @@ export function apply(ctx, config) {
   let lastDropNoticeId = null
 
   /**
-   * 最近一条 QQ 好友/群申请通知的注入消息 id。
+   * 最近一条 QQ 好友申请通知的注入消息 id。
    *
    * 这类消息不是 QQ 入站消息：它的 source 同样是 `plugin:<包名>`，如果会话闸门
    * 不认出来，就会把 `pendingFromQQ` 抬成 true，把「申请通知轮」误判成 QQ 唤醒的轮
@@ -3298,7 +3300,7 @@ export function apply(ctx, config) {
    */
   let lastRequestNoticeId = null
 
-  /** 是不是 QQ 好友/群申请通知（不是 QQ 入站消息）。 */
+  /** 是不是 QQ 好友申请通知（不是 QQ 入站消息）。 */
   function isQQRequestNotice(msg) {
     if (!msg || typeof msg !== 'object') return false
     if (lastRequestNoticeId && msg.id === lastRequestNoticeId) return true
@@ -3353,13 +3355,13 @@ export function apply(ctx, config) {
       const kind = typeof source.kind === 'string' ? source.kind : 'unknown'
       const plugin = typeof source.plugin === 'string' ? source.plugin : ''
       const mine = isOurInbound(msg)
-      // QQ 好友/群申请通知不是一次 QQ 入站，也不是 QQ 唤醒的一轮（F1）：清掉上一次 QQ 入站
+      // QQ 好友申请通知不是一次 QQ 入站，也不是 QQ 唤醒的一轮（F1）：清掉上一次 QQ 入站
       // 残留的 pending，并把这一轮从 QQ 来源摘掉。`turn/start` 的快照可能早于这条
       // user/message（通知排队 / 正在跑的轮次），所以这里还要再兜一次 current。
       if (isQQRequestNotice(msg)) {
         pendingFromQQ = false
         if (turnActive) currentTurnFromQQ = false
-        noteInboundProbe(msg, kind, plugin, false, '忽略（QQ 好友/群申请通知，不是 QQ 触发）')
+        noteInboundProbe(msg, kind, plugin, false, '忽略（QQ 好友申请通知，不是 QQ 触发）')
         return
       }
       // 出站被拒的回注不是一次 QQ 入站：认出来就完全不碰闸门。
@@ -3804,10 +3806,11 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'bridge-qq-contact',
     description:
-      'QQ 好友/群申请处理 + 联系人管理。7 类写（四类申请处理 + 删好友 + 改备注 + 改头像）全部先过 QQ 写闸：' +
+      'QQ 好友申请处理 + 联系人管理。5 类写（同意/拒绝好友申请 + 删好友 + 改备注 + 改头像）全部先过 QQ 写闸：' +
       'KILL 文件 $DSH_HOME/bridge-to-world-qq/KILL、分池日额度/最小间隔（0 = 不限）、全局动作锁、收据幂等（同键 ok/failed/unknown 不重放）、失败不重试。' +
-      'action=approve-friend|reject-friend|approve-group|reject-group 必须带 request 事件里收到的 flag（不能猜）；' +
-      'approve-friend 可带 remark（可带 userId，用于 get_friend_list 回读确认）；reject-group 可带 reason。' +
+      '**群申请不再支持**（approve-group / reject-group 已移除，群里的事请直接在 QQ 客户端处理）。' +
+      'action=approve-friend|reject-friend 必须带 request 事件里收到的 flag（不能猜）；' +
+      'approve-friend 可带 remark（可带 userId，用于 get_friend_list 回读确认）。' +
       'action=delete-friend 必带纯数字 userId（ownerIds 里的主人号一律拒绝），删后用 get_friend_list 回读确认消失才算 verified；' +
       'action=set-remark 必带 userId+remark，回读备注相符才算 verified；' +
       'action=set-avatar 的 file 只允许 F:\\DSH\\work 或 F:\\download 下存在的本地文件，或 http(s):// URL（无可靠回读 → verified:false）；' +
@@ -3818,14 +3821,14 @@ export function apply(ctx, config) {
         required: true,
         enum: [...QQ_CONTACT_ACTIONS],
         description:
-          'approve-friend / reject-friend 处理好友申请；approve-group / reject-group 处理群申请；' +
+          'approve-friend / reject-friend 处理好友申请；' +
           'delete-friend 删好友；set-remark 改好友备注；set-avatar 改 QQ 头像；ledger 查写闸/清失败收据。',
       },
-      flag: { type: 'string', description: '好友/群申请事件里的 flag（四类申请处理必填，原样使用，不能猜、不能空）。' },
+      flag: { type: 'string', description: '好友申请事件里的 flag（approve-friend / reject-friend 必填，原样使用，不能猜、不能空）。' },
       remark: { type: 'string', description: 'approve-friend 可带（同意后的好友备注；set_friend_add_request 的 remark）；set-remark 必填。' },
       reason: {
         type: 'string',
-        description: '拒绝理由：reject-group 会透传给 set_group_add_request；reject-friend 的 set_friend_add_request 没有 reason 字段（不硬塞）。',
+        description: '拒绝理由：set_friend_add_request 没有 reason 字段，传了也不下发给 QQ（返回 reasonIgnored:true）。',
       },
       userId: {
         type: 'string',

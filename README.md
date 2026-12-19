@@ -10,7 +10,7 @@
 - 版本 **v0.4.0**，其后有未发布改动（含**待测试**功能）
 - 已在 **Windows 10 + NapCat Shell + 真实 QQ** 上端到端跑通；协议端另外实测过 **Napuketto**
 
-> ⚠️ **部分待测试**：QQ 消息历史、改好友备注、删好友、同意好友申请、改头像、QQ 写闸的额度与幂等、跨日切分均已在真机或注入时钟下验证；**群申请处理、拒绝类申请、申请通知的会话呈现**仍待验证。已知问题：申请通知到达后，排队中的真实 QQ 回复在 `idle` / `delivery: "followup"` 下可能被静默丢弃；写闸收据的跨日口径未定稿。详见[测试状态](#测试状态)。
+> ⚠️ **部分待测试**：QQ 消息历史、改好友备注、删好友、同意好友申请、改头像、QQ 写闸的额度与幂等、跨日切分均已在真机或注入时钟下验证；**拒绝好友申请、申请通知的会话呈现**仍待验证。群申请已不再支持（`approve-group` / `reject-group` 已移除）。已知问题：申请通知到达后，排队中的真实 QQ 回复在 `idle` / `delivery: "followup"` 下可能被静默丢弃；写闸收据的跨日口径未定稿。详见[测试状态](#测试状态)。
 
 ## 目录
 
@@ -29,7 +29,7 @@
 | 改头像 `set-avatar` | 真机执行成功（`set_qq_avatar` 已回执）。头像没有可靠回读，`verified` 恒为 `false`，只能人工确认 | ✅ 已验证 |
 | QQ 写闸 | 32 项本地断言：默认额度、额度 0 表示不限、最小间隔、KILL 抢先、收据幂等、单动作锁、`reset` 只清失败收据 | ✅ 已验证 |
 | 写闸跨日口径 | 注入时钟 8 项：23:59:59 仍算当天、00:00:01 切次日、UTC 16:00 等于上海次日 0 点、过 0 点账本清零、昨天同键不再判重复。运行时走同一个 `qqShanghaiDay()` | ✅ 已验证 |
-| 群申请 `approve-group` / `reject-group`、拒绝类 `reject-friend` | 只过了 `need-flag` 参数校验；没有真实待处理申请 | ⚠️ 待测试 |
+| 拒绝好友申请 `reject-friend` | 只过了 `need-flag` 参数校验与 `reasonIgnored`；没有真实待处理申请 | ⚠️ 待测试 |
 | 申请通知在会话里的呈现 | `[QQ 申请]` 正文与 `flag` 映射正确；真机通知链路与 F2（通知后排队回复可能被丢弃）未验 | ⚠️ 待测试 |
 
 仍待测试的两项都需要真实待处理申请（flag 由平台下发、过期很快，脚本造不出来）。其余限制见[已知限制](#已知限制)。
@@ -51,7 +51,7 @@
 | QQ 空间 | 读动态、读评论（含楼中楼）、评论、回复、读回核对、改签名 |
 | 声音与画面 | 语音条转写、本地 whisper 听写、音频分析、Breeze 合成语音、抽帧原图直达 |
 | 电脑操控 | `bridge-computer`：列窗口、截图、打字、组合键、点击、滚轮、拖拽、置前、查台账 |
-| QQ 侧写操作 | 好友/群申请、删好友、改备注、改头像，全部先过 QQ 写闸（群申请与拒绝类仍待验证，其余已真机通过，见[测试状态](#测试状态)） |
+| QQ 侧写操作 | 好友申请、删好友、改备注、改头像，全部先过 QQ 写闸（拒绝申请仍待验证，其余已真机通过，见[测试状态](#测试状态)）。**群申请不处理** |
 
 **明确不做的三件事**：不接管审批（见[无人值守](#无人值守的安全边界)）；不在插件加载时下载或执行任何内容；不做 QQ 官方机器人，只走 OneBot 个人号。
 
@@ -264,11 +264,11 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 - 平台回执只说明“收下了”，要核对就 `verify` 读回。
 - `qzoneAllowAllTargets` 关着时只允许自己、白名单和主人号的空间。
 
-### QQ 好友/群申请、联系人与消息历史
+### QQ 好友申请、联系人与消息历史
 
 - **消息历史** `bridge-qq-history`（只读）：`groupId` 与 `userId` 二选一，`count` 1–50，可选 `messageSeq`。范围限于白名单 ∪ 唤醒名单，越界返回 `not-allowed` 且零 OneBot 调用；单条 500 字、总量 6000 字上限，超了标 `truncated`。
-- **申请通知**：`post_type='request'` 到达时给目标会话发通知（类型、来源、附言、`flag`）。**只是通知**：不自动同意/拒绝、不改目的地、不自动发消息；正文前缀 `[QQ 申请]` 让闸门认出这不是 QQ 唤醒轮。
-- **处理** `bridge-qq-contact`：四类申请、`delete-friend`、`set-remark`、`set-avatar`，全部先过 QQ 写闸。`flag` 必填且必须原样用事件里的值；`set-avatar` 的 `file` 只允许存在的本地文件或 http(s) URL；能回读的会回读（`verified` 只在真读通时为 `true`），不能回读的如实给 `verified:false`。
+- **申请通知**：只对好友申请（`request_type='friend'`）发通知（来源 QQ 号、附言、`flag`）；群申请事件直接忽略，只留一行日志。**只是通知**：不自动同意/拒绝、不改目的地、不自动发消息；正文前缀 `[QQ 申请]` 让闸门认出这不是 QQ 唤醒轮。
+- **处理** `bridge-qq-contact`：同意/拒绝好友申请、`delete-friend`、`set-remark`、`set-avatar`，全部先过 QQ 写闸。**群申请不再支持**：`approve-group` / `reject-group` 已移除，群邀请与加群申请请在 QQ 客户端处理。`flag` 必填且必须原样用事件里的值；`set-avatar` 的 `file` 只允许存在的本地文件或 http(s) URL；能回读的会回读（`verified` 只在真读通时为 `true`），不能回读的如实给 `verified:false`。
 
 ### 看图、听写与音频
 
@@ -316,7 +316,7 @@ KILL 文件 `$DSH_HOME/bridge-to-world-qq/KILL`，**存在即全停、最先判*
 
 | 池 | 动作 | 额度 / 默认 | 间隔 / 默认 |
 |---|---|---|---|
-| `request` | 四类申请处理（共池） | `qqRequestPerDay` 20 | `qqRequestMinGapSec` 5 |
+| `request` | 好友申请同意/拒绝（共池） | `qqRequestPerDay` 20 | `qqRequestMinGapSec` 5 |
 | `friendDelete` | 删好友 | `qqFriendDeletePerDay` 5 | `qqFriendDeleteMinGapSec` 60 |
 | `remark` | 改备注 | `qqRemarkPerDay` 30 | `qqRemarkMinGapSec` 5 |
 | `avatar` | 改头像 | `qqAvatarPerDay` 2 | `qqAvatarMinGapSec` 600 |
@@ -398,7 +398,7 @@ QQ 侧没有人能点“同意”，因此：
 | `bridge-qq-sticker` | 始终 | 表情包 `list` / `save` / `send` |
 | `bridge-qq-listen` | 始终 | 会话跟随窗口开关 |
 | `bridge-qq-history` | 始终 | QQ 消息历史（只读，白名单内） |
-| `bridge-qq-contact` | 始终 | 申请处理 + 联系人管理 + `ledger`（群申请/拒绝类待测试） |
+| `bridge-qq-contact` | 始终 | 好友申请处理 + 联系人管理 + `ledger`（拒绝申请待测试；群申请不支持） |
 | `bridge-web-read` / `bridge-web-search` | `webEnabled` | 网页阅读 / 必应搜索 |
 | `bridge-bilibili` | `bilibiliEnabled` | B 站 14 个 action |
 | `bridge-douyin` | 始终 | 抖音全部 action（写动作受写闸约束） |
@@ -421,7 +421,7 @@ QQ 侧没有人能点“同意”，因此：
 - **一次最多送 6 张图**，要更细就分几次点名。
 - **听写默认最多 10 分钟**（CPU），`small` 模型对带背景音乐的口语会混进繁体字；要更准换 `medium`，代价是慢数倍。
 - **画面是几个瞬间，不是连续视频**：别把“看过这几帧”当成“看完了”。
-- **QQ 侧写动作仍有两处未真机验证**：群申请处理（`approve-group` / `reject-group`）与拒绝类申请（`reject-friend`）。参数校验和写闸都过了，缺的是真实待处理申请。
+- **拒绝好友申请未真机验证**：`reject-friend` 只过了参数校验与写闸。缺的是一次真实待处理的好友申请。群申请不在此列——桥已经不处理群申请。
 - 所有真机结论来自 **Windows 10 + NapCat Shell + OneBot v11 + Edge**，其它平台未验证。
 
 ## 测试
