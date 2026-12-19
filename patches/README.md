@@ -62,7 +62,9 @@ else {
 - `dsh-world-core-0.9.1-coreApp.lib.patch`：`packages/core/lib/coreApp.js` 的 unified diff。
 - `dsh-world-core-0.9.1-coreApp.dts.patch`：`packages/core/lib/coreApp.d.ts` 的 diff（类型声明，供源码构建对照）。
 - `apply-profile-coreApp.mjs`：把**编译后的** `lib/coreApp.js` 应用到 profile（或 `--check` / `--revert`）的小脚本；
-  不碰配置、`package.json`、`archive.js`。
+  不碰配置、`package.json`、`archive.js`；apply / revert 用同目录临时文件 + `renameSync` 替换目录项（硬链接安全，见 §5 末尾）。
+- `selftest-hardlink.mjs`：只在系统临时目录里给原版 coreApp 建 3 条硬链接（模拟 store / 另一个 profile / 目标）并跑
+  `--check → --apply → --check → --revert → --check` 的自测；用法 `node patches/selftest-hardlink.mjs --original "<0.9.1 原版 coreApp.js 副本>"`。
 
 三份 patch 都用 `git diff --no-index` 生成；在本机 `core.autocrlf=true` 下 `git apply` 会把 LF 写成 CRLF 导致哈希对不上，
 所以**应用时必须 `git -c core.autocrlf=false apply`**（已实测：原版文件应用三份 patch 后 SHA256 正好等于上表补丁后值）。
@@ -145,6 +147,14 @@ npm run typecheck                     # build:core + 根 tsc --noEmit；exit 0
       确认备份原 SHA256 = `346ECA7628F5616970F5C010ECF379215D0163F4ACA365DF12C47C99963A6052`。**不要为了回滚去改 `world.json` 的 `qqEnabled`**：保持该键不存在或为 false，绝不改成 true（不要 POST `/console/modules {qq:true}`）。
    c) **重载后核对**：恢复配置会像安装时一样触发 HMR 重组合（无需重启）；若未生效（`bridge-status` 的 `connectedAt` 仍旧、world 状态不更新）再请用户重启 DSH。重载后：`--check` 为 original；`archive.js` 仍 `9D151372…`；`cordis.patch.yml` 无 `qqNative/ownerQQ`；`world.json` 无 `qqEnabled` 或为 false；再看 `bridge-status` 的 transport `connectedAt` 是否更新。只回滚世界侧（a+b）时，桥仍会注入新 source，只是 `life.contact` 不再因桥消息更新；只有同时做 d) 回滚桥插件后，下一次主人 QQ 私聊的入站 source 才会回到旧的 `plugin:dsh-bridge-to-world`（无需真实写 QQ）。
    d) 若连桥插件也回滚：提交后用 `git revert <本次提交>`；未提交前由 Lead 决定（不要顺手用 `git restore` 丢掉 `patches/` 文档）。本补丁只负责 world coreApp + profile 配置的安装/回滚。
+
+### 硬链接（pnpm node_modules）注意：2026-12-19 事故与修复
+
+- **硬链接事实**：pnpm 安装的 `node_modules` 文件是硬链接。本机 desktop profile 的 `dsh-world-core/lib/coreApp.js`、LITTLE profile 的同名文件、以及 `F:\.pnpm-store\v11\files\52\8b44…` 是**同一个 inode**（`fsutil hardlink list` 核对）。
+- **本次事故**：最初的安装脚本 `--apply` / `--revert` 用 `writeFileSync(file, …)` **原地写目标**。Lead 对 desktop profile 执行 `--apply` 后，同一个 inode 被改写，**LITTLE 的 `coreApp.js` 与 pnpm store 也一起变成了 `F6CDCF38…`**（不是只改 desktop）。这次修复只改脚本和文档；LITTLE / store 已发生的连带变更不是本脚本修复能倒回的，由 Lead 另行处置（实现者未动任何真实 profile）。
+- **修复后的行为**：`replaceFileAtomically()` 先在**目标同目录**写临时文件 `.coreApp.js.tmp-<pid>-<rand>` → 读回校验 SHA256 → 用 `renameSync(tmp, target)` 替换目标这个**目录项**。因此目标换成新 inode（`nlink=1`），其它硬链接与 pnpm store 仍指向旧 inode、内容保持原样；写/校验/rename 任一步失败会清理临时文件（rename 成功前目标保持原样）。`--apply` 与 `--revert` 都走这个函数；原有的原版/补丁 SHA256 校验、备份文件名、`--check` / 幂等行为与输出哈希均不变。
+- **以后不要原地写 pnpm `node_modules` 里的文件**：`writeFileSync`、`Copy-Item -Force`、编辑器原地保存都会改写共享 inode 的内容，连带改到 pnpm store / 其它 profile。升级或重打世界核心时也用本脚本（内部已原子替换）；若手工改，必须先在同目录写独立新文件再 rename（或先断开硬链接）。回滚同理。
+- **自测**：`node patches/selftest-hardlink.mjs --original "<0.9.1 原版 coreApp.js 副本>"` 只在系统临时目录建 3 条硬链接（store / other-profile / target），只对 target 跑脚本。2026-12-19 实跑：apply 后 target=`F6CDCF38…`（新 inode，nlink=1），另两条链接和 store 仍 `EF4D0943…`（同旧 inode，nlink=2）；revert 后 target 回 `EF4D0943…`（独立新 inode），其它仍是 `EF4D0943…`；临时目录已删除。原始输出在 `F:\DSH\work\bridge-partner-input\evidence-impl\hardlink-selftest-raw.txt`。
 
 ## 6. 验证（离线 + 安装后只读 smoke）
 

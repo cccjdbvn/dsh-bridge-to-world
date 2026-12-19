@@ -2,6 +2,8 @@
 // BRIDGE-PARTNER-20261219 · 只给 Lead 在安装阶段用：
 // 把 dsh-world-core@0.9.1 的 lib/coreApp.js 换成本次补丁的编译版本（或还原）。
 // 只改 dsh-world-core/lib/coreApp.js，只读 lib/archive.js；不会也不能碰 profile 配置 / package.json。
+// apply / revert 都是「同目录临时文件 → 读回校验 → rename 替换目录项」，不原地写目标：
+// pnpm 的 node_modules 文件是硬链接，原地写会连带改写 pnpm store / 另一个 profile（见 README §5 硬链接说明）。
 //
 // 用法（在桥仓库根，或任意目录用绝对路径）：
 //   node patches/apply-profile-coreApp.mjs --dir "<...>/profiles/desktop/node_modules/dsh-world-core" --check
@@ -13,9 +15,9 @@
 // 安装配置（qqNative.ownerQQ）由 Lead 按 README §5 做，本脚本不碰。
 // 生效：2026-12-19 本次是改配置触发 HMR 重组合、未重启 DSH 即生效；若 HMR 未启用/重组合未生效，再请用户重启。
 
-import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 
 const ORIGINAL = 'EF4D09437E6362C21CD34DE9C25F82CFB6D6A437E821513DF7E1D5A474057AF0'
 const PATCHED = 'F6CDCF3816D1DA11F1DB1F6A818AF75BE07C1656C4BFAEF554C7BA9A9D322D3F'
@@ -32,6 +34,25 @@ const HOOK_OLD = '            if (directPartnerInput(message.source))\n         
 const HOOK_NEW = "            if (directPartnerInput(message.source))\n                life.contact?.receive(undefined, text, Date.now());\n            else {\n                // 桥来的主人私聊带 QQ 私人 identity；原生 QQ identity 没有 bridgeInput，不进这里（不重复计数）。\n                const bridged = bridgePartnerInput(message.source);\n                if (bridged)\n                    life.contact?.receive(bridged.identity, text, bridged.sentAt ?? Date.now());\n            }\n"
 
 const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex').toUpperCase()
+
+/**
+ * 先写目标同目录临时文件 → 读回校验 SHA256 → renameSync 替换目标目录项（不原地写目标）。
+ * pnpm 的 node_modules 文件是硬链接（pnpm store / 别的 profile 共用同一 inode）：原地 writeFileSync
+ * 会连带改写所有硬链接；rename 只换目标这一个目录项，新 inode 与旧 inode 断开，其它链接与 store 不变。
+ * 写 / 校验 / rename 任一步失败都会清理临时文件（目标在成功 rename 前保持原样）。
+ */
+function replaceFileAtomically(target, text, expectedHash) {
+  const tmp = join(dirname(target), `.${basename(target)}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`)
+  try {
+    writeFileSync(tmp, text, { encoding: 'utf8', flag: 'wx' })
+    const got = sha256(readFileSync(tmp, 'utf8'))
+    if (got !== expectedHash) throw new Error(`临时文件 SHA256 不符：${got} != ${expectedHash}`)
+    renameSync(tmp, target)
+  } catch (error) {
+    try { unlinkSync(tmp) } catch { /* 临时文件可能不存在，或 rename 成功后已不存在 */ }
+    throw error
+  }
+}
 
 function usage() {
   console.log('用法: node patches/apply-profile-coreApp.mjs --dir "<...>/dsh-world-core" [--check|--apply|--revert]')
@@ -113,7 +134,7 @@ if (mode === '--apply') {
   if (nextHash !== PATCHED) throw new Error(`补丁结果 SHA256 不符：${nextHash} != ${PATCHED}`)
   const backup = join(libDir, BACKUP_NAME)
   if (!existsSync(backup)) writeFileSync(backup, state.text, 'utf8')
-  writeFileSync(file, next, 'utf8')
+  replaceFileAtomically(file, next, PATCHED)
   report(readState())
   console.log('已应用。若 profile 的 dsh-world.config 还没有 qqNative.ownerQQ，由 Lead 按 README §5 加上（= 桥 ownerIds），并确认 QQ 开关仍关闭。本次实测由配置改动触发 HMR 重组合、未重启 DSH 即生效；若未生效再请用户重启。')
   process.exit(0)
@@ -146,7 +167,7 @@ if (mode === '--revert') {
     if (sha256(prev) !== ORIGINAL) throw new Error('反向还原后 SHA256 不符，停止写入')
     restored = prev
   }
-  writeFileSync(file, restored, 'utf8')
+  replaceFileAtomically(file, restored, ORIGINAL)
   report(readState())
   console.log('已还原为 0.9.1 原版 lib/coreApp.js（备份保留）。')
   process.exit(0)
