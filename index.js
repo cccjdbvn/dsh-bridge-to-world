@@ -642,6 +642,9 @@ export function apply(ctx, config) {
       atOnlyInGroup: (s.atOnlyInGroup ?? config.atOnlyInGroup) === true,
       stripMarkdown: (s.stripMarkdown ?? config.stripMarkdown) !== false,
       replyMode: normalizeReplyMode(s.replyMode ?? config.replyMode),
+      // ⚠️ readSettings 是**白名单式**地重新拼对象：schema 里加了字段、这里漏一行，
+      // 用户写进 settings.json 的值就会静默丢失（2026-12-20 尾巴关不掉就是栽在这）。
+      replyHint: (s.replyHint ?? config.replyHint) !== false,
       outboundConfirm: (s.outboundConfirm ?? config.outboundConfirm) !== false,
       voiceId: String(s.voiceId ?? config.voiceId ?? '').trim(),
       voiceEnvFile: String(s.voiceEnvFile ?? config.voiceEnvFile ?? '').trim(),
