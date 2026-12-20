@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-20 入站图片段只给本地路径时直接读盘（Napuketto）
+
+- **真机现象**：QQ 私聊发图，会话里只有 `[QQ·私聊 …: [图片]（未描述）]`，模型看不见图。`F:\DSH_HOME_LITTLE\bridge-to-world-state.json` 记到 10:35:18 那条 `[图片]` 入站，但 `bridge-to-world-images` 里当天没有任何新文件 → 图根本没落盘，等于视觉模型一次没被调用。
+- **根因（有原始报文）**：用 OneBot `get_friend_msg_history`（3200，token `xiaotao`）回读同一会话，图片段是 `{"type":"image","data":{"file":"C:\\Users\\fan\\Documents\\Tencent Files\\nt_qq\\global\\2993885081\\nt_qq\\nt_data\\Pic\\2026-12\\Ori\\<md5>.png"}}` —— Napuketto 只给 QQ 客户端已落盘的**绝对路径**，没有 `data.url`。旧代码 `cacheImage` 里是 `fetch(item.url)`，把本地路径当 URL 去请求必然抛错，被 catch 成 `null` → `inlineImageNotes` 写 `[图片]（未描述）`。NapCat 时代给的是 http 链接，所以这坑到切 Napuketto 之后才暴露（2026-12-19 16:05 群里那四张图同样失败）。
+- **改法**：新增 `toLocalFilePath()`（识别 `file://`、Windows 盘符、UNC、POSIX 绝对路径）与 `readMediaBytes()`（本地路径读盘、http(s) 才发请求）；`cacheImage` 与 `cacheInboundFile` 都改走它。落盘文件名仍是内容哈希，非图片判定、20s/30s 超时、表情包登记命中逻辑都没动。
+- **影响面**：汐涟与 Napuketto 两个实例都吃这条路径；小陶那份副本原来停在 `0647c0d`（落后 5 个提交、60 个文件脏），已先备份脏文件到 `F:\DSH_HOME_LITTLE\backups\bridge-sync-20261220-1424` 再 `reset --hard origin/main`，两份 `index.js` 现一致。
+- **验证状态**：`node --check` 通过；运行期复测**待两端宿主重载**（主人明确要求不许擅自重启，等他发话）。
+
 ## 未发布 — 2026-12-19 QQ 主人私聊接入 dsh-world 伴侣输入（方案 5 · BRIDGE-PARTNER-20261219）
 
 - **入站 source**：只对「OneBot message 事件 + 无 `groupId` + 发送者在生效配置 `ownerIds` 内 + 有真实机器人 QQ」的入站，`createUserMessage` 的 source 改为 `{ kind:'user', bridgeInput:true, sentAt?:ISO, identity:{ channel:'qq', accountId:'<机器人QQ>', conversationType:'private', conversationId:'<主人QQ>', speakerId:'qq:<主人QQ>', speakerName?:'<昵称>' } }`。`sentAt` 由事件 `time`（秒）转 ISO，没有就不带；`accountId` 用事件 `self_id`，缺失时回落到配置/连接拿到的 `selfId`；昵称清洗控制字符并限 256 字符、空则省略；拿不到机器人号或主人号非纯数字就回落旧 source（新增导出 `partnerInboundSource` / `inboundMessageSource`，`injectedMessageSource` 不变）。
