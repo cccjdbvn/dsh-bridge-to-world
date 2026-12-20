@@ -246,6 +246,7 @@ export const Config = Schema.object({
   atOnlyInGroup: Schema.boolean().default(false).description('群里只有被 @ 才处理（比概率唤醒更严的闸门）。'),
   stripMarkdown: Schema.boolean().default(true).description('出站前去掉 Markdown 标记（QQ 不渲染）。'),
   replyMode: Schema.string().default('marker').description("出站方式：'marker'（默认，只发 [QQ]…[/QQ] 块里的内容）｜'tool'（不用标记块，改由 bridge-qq-send 工具发送）｜'always'（整轮回复都发，旧行为）。"),
+  replyHint: Schema.boolean().default(true).description("replyMode='tool' 时，入站消息末尾是否附「（回 QQ：用 bridge-qq-send 工具）」这一行。默认 true；设 false = 不附（2026-12-20 主人要求小陶侧去掉）。"),
   outboundConfirm: Schema.boolean().default(true).description('非 QQ 轮（从 DSH 界面发起的那一轮）第一次调 bridge-qq-send 时，是否先空回一句「确认要发吗」。默认 true（作者原设计，防误发）；设 false = 一次调用就直接发到 QQ。'),
   voiceId: Schema.string().default('').description('Breeze 音色 id（voc_ 开头，bridge-qq-voice 用）；留空 = 不能发语音。'),
   voiceEnvFile: Schema.string().default('').description('存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。'),
@@ -345,6 +346,7 @@ const BridgeSettings = Schema.object({
   atOnlyInGroup: Schema.boolean().default(false).description('群里只有被 @ 才处理（比概率唤醒更严的闸门）。'),
   stripMarkdown: Schema.boolean().default(true).description('出站前去掉 Markdown 标记（QQ 不渲染）。'),
   replyMode: Schema.string().default('marker').description("出站闸门（开关）：'marker' = 标记块发送（默认）｜'tool' = **关掉标记块**，改用 bridge-qq-send 工具发送｜'always' = 整轮都发（旧行为，慎用）。"),
+  replyHint: Schema.boolean().default(true).description("replyMode='tool' 时，入站末尾是否附「（回 QQ：用 bridge-qq-send 工具）」。默认 true；设 false = 不附。"),
   outboundConfirm: Schema.boolean().default(true).description('从 DSH 界面发起的那一轮，第一次调 bridge-qq-send 是否先空回一句「确认要发吗」。关掉＝一次调用直接发。'),
   voiceId: Schema.string().default('').description('Breeze 音色 id；发给 bridge-qq-voice 用。留空 = 不能发语音。'),
   voiceEnvFile: Schema.string().default('').description('存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。'),
@@ -1466,7 +1468,9 @@ export function apply(ctx, config) {
     const base = `[QQ · ${where}] ${who}：${truncateText(msg.text, MAX_INBOUND_CHARS)}`
     // 每一轮都只在该轮的入站上写“怎么回”——这是**逐轮**的信号，不靠常驻提示。
     if (s?.replyMode === 'always') return base
-    if (s?.replyMode === 'tool') return `${base}\n（回 QQ：用 bridge-qq-send 工具）`
+    // 尾巴是**逐轮**的提醒，可以按部署关掉（2026-12-20 小陶侧 replyHint=false：
+    // 入站只留 `[QQ · 私聊] 谁：正文`，不再劝模型用工具，避免每次回话都被同一句话推着走）。
+    if (s?.replyMode === 'tool') return s?.replyHint === false ? base : `${base}\n（回 QQ：用 bridge-qq-send 工具）`
     // 2026-12-10 主人要求：marker 模式不再在入站里附「回 QQ 用块」那句——
     // 前缀 `[QQ · 私聊/群名]` 已经标明来源，模型分得清；多一行只是噪音。
     return base
@@ -1931,6 +1935,29 @@ export function apply(ctx, config) {
   }
 
   /**
+   * 直读/直下都失败时的兜底：拿段里的原始 `file` 调 OneBot 的 `get_image`，
+   * 换出被实现（如 Napuketto）缓存好的真正本地文件。
+   * @returns {Promise<Buffer|null>}
+   */
+  async function fetchImageViaOneBot(item) {
+    const key = String(item?.rawFile || item?.name || '').trim()
+    if (key === '') return null
+    const params = { file: key }
+    if (item?.messageId !== undefined && item?.messageId !== null) params.message_id = String(item.messageId)
+    const r = await transport.call('get_image', params)
+    const candidates = [String(r?.file ?? '').trim(), String(r?.url ?? '').trim()]
+    for (const raw of candidates) {
+      if (raw === '') continue
+      const local = toLocalFilePath(raw)
+      if (local !== '' && existsSync(local)) return readFileSync(local)
+      if (!/^https?:\/\//i.test(raw)) continue
+      const res = await fetch(raw, { signal: AbortSignal.timeout(20000) })
+      if (res.ok) return Buffer.from(await res.arrayBuffer())
+    }
+    return null
+  }
+
+  /**
    * 下载一张图并落到本地缓存。**只下载，不调用模型**（保住缓冲的零开销性质）。
    *
    * 文件名就是内容哈希（`<hash>.<ext>`）：同一张图重复出现不再重复落盘，
@@ -1938,10 +1965,36 @@ export function apply(ctx, config) {
    * @returns {{path: string, mediaType: string, bytes: number, hash: string} | null}
    */
   async function cacheImage(item) {
+    if (!item?.url) return null
+    let data = null
+    let firstError = null
     try {
-      if (!item?.url) return null
       mkdirSync(imageCacheDir, { recursive: true })
-      const data = await readMediaBytes(item.url, 20000)
+      data = await readMediaBytes(item.url, 20000)
+    } catch (error) {
+      firstError = error
+      // 第一跳失败不急着放弃：Napuketto 这类实现可能只给文件名，
+      // 真正能读的那份得问 get_image 换（它认 file / picUrl / md5 等一串 key）。
+      try {
+        data = await fetchImageViaOneBot(item)
+      } catch (fallbackError) {
+        firstError = firstError ?? fallbackError
+      }
+    }
+    if (!data) {
+      // 失败必须能事后查：控制台 warn 会随宿主退出而丢，台账条目留在 state.log 里。
+      const reason = `直读失败：${firstError?.message ?? '没有拿到字节'}；get_image 也没换到文件`
+      logger.warn(`图片缓存失败：${String(item?.url).slice(0, 80)} -> ${reason}`)
+      pushLog({
+        kind: 'image-cache',
+        outcome: 'failed',
+        url: String(item?.url ?? '').slice(0, 160),
+        rawFile: String(item?.rawFile ?? '').slice(0, 240),
+        reason,
+      })
+      return null
+    }
+    try {
       const mediaType = sniffImageMediaType(data)
       if (!mediaType) throw new Error(`不是可识别的图片（${data.length} 字节）`)
       const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[mediaType]
@@ -3089,8 +3142,18 @@ export function apply(ctx, config) {
         // 否则后面的图会顶到前面那个占位符上（见 handleInbound 的 `inlineSlots`）。
         if (type === 'image') {
           const url = data.url || data.file || ''
-          if (url) images.push({ url: String(url), name: data.file ? String(data.file).split(/[\\/]/).pop() : undefined })
-          else images.push(null)
+          // 段里再留一份「原始 file / 本条 message_id」：Napuketto 给的可能只是文件名或绝对路径，
+          // 直读失败时还要靠它们调 OneBot 的 get_image 换出真正的本地文件（见 cacheImage）。
+          if (url) {
+            images.push({
+              url: String(url),
+              name: data.file ? String(data.file).split(/[\\/]/).pop() : undefined,
+              rawFile: data.file ? String(data.file) : '',
+              messageId: event.message_id ?? null,
+            })
+          } else {
+            images.push(null)
+          }
         }
         // 文件段：收元数据，唤醒时再尝试下载（QQ 文件消息通常没有现成 url，要调 API 换）。
         if (type === 'file') {
