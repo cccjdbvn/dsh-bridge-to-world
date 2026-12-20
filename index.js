@@ -1888,6 +1888,49 @@ export function apply(ctx, config) {
   }
 
   /**
+   * 媒体段的 `data.file` / `data.url` 统一成一个本地绝对路径（不是本地就返回空串）。
+   *
+   * 为什么需要：Napuketto 这类实现**不给 http 链接**，直接把 QQ 客户端已经落盘的图片
+   * 绝对路径塞进 `file`（如 `C:\Users\...\nt_data\Pic\2026-12\Ori\xxx.png`），
+   * 段里根本没有 `url`。早先只认 URL，`fetch('C:\...')` 必然抛错，于是每张图都变成
+   * `[图片]（未描述）`（2026-12-20 真机：小陶侧 10:35 发图，会话里只有占位符）。
+   * @param {unknown} raw 段里给的 `file` / `url` 字符串
+   * @returns {string} 本地绝对路径；不是本地路径时返回 `''`
+   */
+  function toLocalFilePath(raw) {
+    const text = String(raw ?? '').trim()
+    if (text === '') return ''
+    if (/^file:\/\//i.test(text)) {
+      try {
+        const p = decodeURIComponent(new URL(text).pathname)
+        return p.replace(/^\/([A-Za-z]:)/, '$1')
+      } catch {
+        return ''
+      }
+    }
+    // Windows 盘符 / UNC / POSIX 绝对路径；其余（http(s)、base64://、纯文件名）都不算。
+    if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\') || text.startsWith('/')) return text
+    return ''
+  }
+
+  /**
+   * 取媒体字节：本地路径直接读盘，http(s) 才发请求。两个入口（图片、文件）共用。
+   * @param {unknown} raw `file` / `url` 原值
+   * @param {number} timeoutMs fetch 超时
+   * @returns {Promise<Buffer>}
+   */
+  async function readMediaBytes(raw, timeoutMs) {
+    const local = toLocalFilePath(raw)
+    if (local !== '') {
+      if (!existsSync(local)) throw new Error(`本地文件不存在：${local}`)
+      return readFileSync(local)
+    }
+    const res = await fetch(String(raw), { signal: AbortSignal.timeout(timeoutMs) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return Buffer.from(await res.arrayBuffer())
+  }
+
+  /**
    * 下载一张图并落到本地缓存。**只下载，不调用模型**（保住缓冲的零开销性质）。
    *
    * 文件名就是内容哈希（`<hash>.<ext>`）：同一张图重复出现不再重复落盘，
@@ -1898,9 +1941,7 @@ export function apply(ctx, config) {
     try {
       if (!item?.url) return null
       mkdirSync(imageCacheDir, { recursive: true })
-      const res = await fetch(item.url, { signal: AbortSignal.timeout(20000) })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = Buffer.from(await res.arrayBuffer())
+      const data = await readMediaBytes(item.url, 20000)
       const mediaType = sniffImageMediaType(data)
       if (!mediaType) throw new Error(`不是可识别的图片（${data.length} 字节）`)
       const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[mediaType]
@@ -1940,9 +1981,7 @@ export function apply(ctx, config) {
       }
       if (!url) return null
       mkdirSync(imageCacheDir, { recursive: true })
-      const res = await fetch(url, { signal: AbortSignal.timeout(30000) })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = Buffer.from(await res.arrayBuffer())
+      const data = await readMediaBytes(url, 30000)
       const mediaType = sniffImageMediaType(data)
       if (!mediaType) {
         // 不是图片：**落盘**（2026-11-12 之前这里直接 return null，文件就丢了）。
