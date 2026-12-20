@@ -246,7 +246,7 @@ export const Config = Schema.object({
   atOnlyInGroup: Schema.boolean().default(false).description('群里只有被 @ 才处理（比概率唤醒更严的闸门）。'),
   stripMarkdown: Schema.boolean().default(true).description('出站前去掉 Markdown 标记（QQ 不渲染）。'),
   replyMode: Schema.string().default('marker').description("出站方式：'marker'（默认，只发 [QQ]…[/QQ] 块里的内容）｜'tool'（不用标记块，改由 bridge-qq-send 工具发送）｜'always'（整轮回复都发，旧行为）。"),
-  replyHint: Schema.boolean().default(true).description("replyMode='tool' 时，入站消息末尾是否附「（回 QQ：用 bridge-qq-send 工具）」这一行。默认 true；设 false = 不附（2026-12-20 主人要求小陶侧去掉）。"),
+  replyHint: Schema.boolean().default(false).description("replyMode='tool' 时，入站消息末尾是否附「（回 QQ：用 bridge-qq-send 工具）」这一行。默认 false（不附，2026-12-20 主人要求两边都不要这条尾巴）；设 true 才会附。"),
   outboundConfirm: Schema.boolean().default(true).description('非 QQ 轮（从 DSH 界面发起的那一轮）第一次调 bridge-qq-send 时，是否先空回一句「确认要发吗」。默认 true（作者原设计，防误发）；设 false = 一次调用就直接发到 QQ。'),
   voiceId: Schema.string().default('').description('Breeze 音色 id（voc_ 开头，bridge-qq-voice 用）；留空 = 不能发语音。'),
   voiceEnvFile: Schema.string().default('').description('存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。'),
@@ -346,7 +346,7 @@ const BridgeSettings = Schema.object({
   atOnlyInGroup: Schema.boolean().default(false).description('群里只有被 @ 才处理（比概率唤醒更严的闸门）。'),
   stripMarkdown: Schema.boolean().default(true).description('出站前去掉 Markdown 标记（QQ 不渲染）。'),
   replyMode: Schema.string().default('marker').description("出站闸门（开关）：'marker' = 标记块发送（默认）｜'tool' = **关掉标记块**，改用 bridge-qq-send 工具发送｜'always' = 整轮都发（旧行为，慎用）。"),
-  replyHint: Schema.boolean().default(true).description("replyMode='tool' 时，入站末尾是否附「（回 QQ：用 bridge-qq-send 工具）」。默认 true；设 false = 不附。"),
+  replyHint: Schema.boolean().default(false).description("replyMode='tool' 时，入站末尾是否附「（回 QQ：用 bridge-qq-send 工具）」。默认 false（不附）；设 true 才附。"),
   outboundConfirm: Schema.boolean().default(true).description('从 DSH 界面发起的那一轮，第一次调 bridge-qq-send 是否先空回一句「确认要发吗」。关掉＝一次调用直接发。'),
   voiceId: Schema.string().default('').description('Breeze 音色 id；发给 bridge-qq-voice 用。留空 = 不能发语音。'),
   voiceEnvFile: Schema.string().default('').description('存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。'),
@@ -644,7 +644,8 @@ export function apply(ctx, config) {
       replyMode: normalizeReplyMode(s.replyMode ?? config.replyMode),
       // ⚠️ readSettings 是**白名单式**地重新拼对象：schema 里加了字段、这里漏一行，
       // 用户写进 settings.json 的值就会静默丢失（2026-12-20 尾巴关不掉就是栽在这）。
-      replyHint: (s.replyHint ?? config.replyHint) !== false,
+      // 取值用「严格等 true」：没配、配了 null、老的 config 里根本没这个键，一律算不附。
+      replyHint: (s.replyHint ?? config.replyHint) === true,
       outboundConfirm: (s.outboundConfirm ?? config.outboundConfirm) !== false,
       voiceId: String(s.voiceId ?? config.voiceId ?? '').trim(),
       voiceEnvFile: String(s.voiceEnvFile ?? config.voiceEnvFile ?? '').trim(),
@@ -1471,9 +1472,9 @@ export function apply(ctx, config) {
     const base = `[QQ · ${where}] ${who}：${truncateText(msg.text, MAX_INBOUND_CHARS)}`
     // 每一轮都只在该轮的入站上写“怎么回”——这是**逐轮**的信号，不靠常驻提示。
     if (s?.replyMode === 'always') return base
-    // 尾巴是**逐轮**的提醒，可以按部署关掉（2026-12-20 小陶侧 replyHint=false：
-    // 入站只留 `[QQ · 私聊] 谁：正文`，不再劝模型用工具，避免每次回话都被同一句话推着走）。
-    if (s?.replyMode === 'tool') return s?.replyHint === false ? base : `${base}\n（回 QQ：用 bridge-qq-send 工具）`
+    // 尾巴是**逐轮**的提醒，默认不附（2026-12-20 主人：两边、无论 QQ 块模式还是工具模式，
+    // 入站都只留 `[QQ · 私聊] 谁：正文`）。要附就把 replyHint 显式设成 true。
+    if (s?.replyMode === 'tool') return s?.replyHint === true ? `${base}\n（回 QQ：用 bridge-qq-send 工具）` : base
     // 2026-12-10 主人要求：marker 模式不再在入站里附「回 QQ 用块」那句——
     // 前缀 `[QQ · 私聊/群名]` 已经标明来源，模型分得清；多一行只是噪音。
     return base
