@@ -2431,6 +2431,14 @@ export function apply(ctx, config) {
       inlineImageNotes(digest.text, digest.images, noteById) +
       inlineImageNotes(renderInbound(msg, s), inlineSlots, noteById)
     if (failures.length > 0) text += `\n（有 ${failures.length} 张图片没能取到，原因：${failures[0]}）`
+    // 2026-12-20 主人要求：**图片本体要递进会话**，别只用一句"这图长这样"顶替她看图。
+    // 这里把每张落盘图片的绝对路径一并给出：模型能用文件工具自己打开、转录、再发出去；
+    // 描述照旧保留在上面的 `[图片#hash]：…` 里，两者不互相替代。
+    for (const img of allImages) {
+      if (!img?.path) continue
+      const kb = Number(img.bytes) > 0 ? `，${(Number(img.bytes) / 1024).toFixed(1)} KB` : ''
+      text += `\n（图片文件：${img.path}${kb}）`
+    }
     // 文件段下载成功、且内容其实是图片的：正文的占位符是「文件」，把描述附在末尾说清楚。
     for (const img of fileImages) {
       const note = noteById.get(img)
