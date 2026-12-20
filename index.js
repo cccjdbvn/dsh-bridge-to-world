@@ -1892,6 +1892,36 @@ export function apply(ctx, config) {
   }
 
   /**
+   * 视频段 → 本地缓存。正文里把路径递进会话，模型虽然看不了画面，但能抽帧、转写、发给别人。
+   *
+   * 段里的 `file` 可能是 Napuketto 给的本地绝对路径，也可能是 http 链接（前者直接读盘）。
+   * 超过 MAX_INBOUND_FILE_BYTES 就不落盘，返回 `{ tooBig: true }` 让正文说明白。
+   * @returns {Promise<{path: string, bytes: number, fileName: string, seconds: number} | {tooBig: true, bytes: number, fileName: string} | null>}
+   */
+  async function cacheInboundVideo(video) {
+    const raw = String(video?.file || video?.url || '').trim()
+    if (raw === '') return null
+    const local = toLocalFilePath(raw)
+    let fileName = String(video?.file ?? video?.name ?? '').split(/[\\/]/).pop() || 'video.mp4'
+    if (!/\.[A-Za-z0-9]{2,5}$/.test(fileName)) fileName = `${fileName}.mp4`
+    try {
+      if (local !== '' && existsSync(local)) {
+        // 本地已有：不复制大文件，直接把路径递进会话（省一次 20 MB 级别的读写）。
+        const { size } = statSync(local)
+        if (size > MAX_INBOUND_FILE_BYTES) return { tooBig: true, bytes: size, fileName: basename(local) }
+        return { path: local, bytes: size, fileName: basename(local), seconds: Number(video?.seconds) || 0 }
+      }
+      const data = await readMediaBytes(raw, 60000)
+      if (data.length > MAX_INBOUND_FILE_BYTES) return { tooBig: true, bytes: data.length, fileName }
+      const saved = cacheInboundFileBytes(data, fileName)
+      return { ...saved, seconds: Number(video?.seconds) || 0 }
+    } catch (error) {
+      logger.warn(`视频落盘失败（${fileName}）：${error?.message ?? error}`)
+      return null
+    }
+  }
+
+  /**
    * 媒体段的 `data.file` / `data.url` 统一成一个本地绝对路径（不是本地就返回空串）。
    *
    * 为什么需要：Napuketto 这类实现**不给 http 链接**，直接把 QQ 客户端已经落盘的图片
@@ -2022,6 +2052,27 @@ export function apply(ctx, config) {
    */
   async function cacheInboundFile(file, isGroup, groupId) {
     try {
+      // Napuketto 的文件段可能只给一个名字/路径，既没有 file_id 也没有 url：
+      // 名字本身就是本机绝对路径时，直接读盘（否则这一类文件永远进不了会话）。
+      const maybePath = toLocalFilePath(file?.url) || toLocalFilePath(file?.rawFile) || toLocalFilePath(file?.name)
+      if (maybePath !== '' && existsSync(maybePath)) {
+        const size = statSync(maybePath).size
+        if (size > MAX_INBOUND_FILE_BYTES) {
+          return { isFile: true, tooBig: true, fileName: basename(maybePath), bytes: size }
+        }
+        const bytes = readFileSync(maybePath)
+        const mediaType = sniffImageMediaType(bytes)
+        if (!mediaType) return { ...cacheInboundFileBytes(bytes, basename(maybePath)), isFile: true }
+        const hash = hashOfBuffer(bytes)
+        const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[mediaType]
+        mkdirSync(imageCacheDir, { recursive: true })
+        const path = join(imageCacheDir, `${hash}.${ext}`)
+        if (!existsSync(path)) {
+          writeFileSync(path, bytes)
+          evictImageCache()
+        }
+        return { path, mediaType, bytes: bytes.length, hash, fileName: basename(maybePath) }
+      }
       if (!file?.fileId && !file?.url) return null
       let url = file.url
       if (!url && file.fileId) {
@@ -2300,6 +2351,14 @@ export function apply(ctx, config) {
         else fileImages.push(cached)
       }
     }
+    // 视频段：也落盘，正文里给出本地路径（模型能拿去抽帧/转写/转发）。
+    const savedVideos = []
+    if (Array.isArray(msg.videos)) {
+      for (const item of msg.videos.slice(0, MAX_BUFFER_IMAGES_PER_ITEM)) {
+        const cached = await cacheInboundVideo(item)
+        if (cached) savedVideos.push(cached)
+      }
+    }
 
     if (d.action === 'record') {
       state.buffer.push({
@@ -2383,6 +2442,15 @@ export function apply(ctx, config) {
         text += `\n（文件「${f.fileName}」太大（${(f.bytes / 1048576).toFixed(1)} MB），没存下来）`
       } else {
         text += `\n（文件「${f.fileName}」已存到 ${f.path}，${(f.bytes / 1024).toFixed(1)} KB）`
+      }
+    }
+    // 视频：也给本地路径。模型看不见画面，但能抽帧、能转写、能直接转发给别人。
+    for (const v of savedVideos) {
+      if (v.tooBig) {
+        text += `\n（视频「${v.fileName}」太大（${(v.bytes / 1048576).toFixed(1)} MB），没存下来）`
+      } else {
+        const secs = Number(v.seconds) > 0 ? `，约 ${Math.round(Number(v.seconds))} 秒` : ''
+        text += `\n（视频「${v.fileName}」已存到 ${v.path}，${(v.bytes / 1048576).toFixed(1)} MB${secs}）`
       }
     }
     // 包一层 initiator：WS 回调本身没有发起者，而某些插件会调
@@ -3122,6 +3190,8 @@ export function apply(ctx, config) {
     const files = []
     /** 收集到的语音段：唤醒时下载 + 本地听写，把 [语音] 就地换成文字。 */
     const voices = []
+    /** 收集到的视频段：唤醒时落盘，正文里把本地路径递进会话（2026-12-20 主人要求）。 */
+    const videos = []
 
     if (Array.isArray(message)) {
       const parts = []
@@ -3161,6 +3231,8 @@ export function apply(ctx, config) {
           files.push({
             fileId: String(data.file_id ?? '').trim(),
             name: fname.split(/[\\/]/).pop() || fname,
+            // 原始值也留着：Napuketto 可能给的是本机绝对路径，name 一取 basename 就丢了。
+            rawFile: fname,
             size: Number(data.file_size ?? 0) || 0,
             url: String(data.url ?? '').trim(),
           })
@@ -3173,6 +3245,20 @@ export function apply(ctx, config) {
             url: String(data.url ?? '').trim(),
             seconds: Number(data.duration ?? data.seconds ?? 0) || 0,
           })
+        }
+        // 视频段：也落盘，正文里给出本地路径（模型看不见视频，但能用抽帧/工具去读）。
+        if (type === 'video') {
+          const file = String(data.file ?? '').trim()
+          const url = String(data.url ?? '').trim()
+          if (file || url) {
+            videos.push({
+              file,
+              url,
+              messageId: event.message_id ?? null,
+              seconds: Number(data.duration ?? data.seconds ?? 0) || 0,
+              size: Number(data.file_size ?? data.size ?? 0) || 0,
+            })
+          }
         }
         // 其余段都给个占位符：表情包、语音、视频、文件、卡片……都不能让消息凭空消失。
         const label = labelForSegment(type, data)
@@ -3216,6 +3302,7 @@ export function apply(ctx, config) {
       images,
       files,
       voices,
+      videos,
       // BRIDGE-PARTNER-20261219：只有 OneBot message 事件映射出来的 msg 才带这三个字段；
       // 戳一戳等 notice 入站没有 viaOneBotMessage → 不会成为伴侣输入 source。
       viaOneBotMessage: true,
@@ -5538,7 +5625,9 @@ export function apply(ctx, config) {
   // ⚠ 只允许工作区（F:\DSH\work）和 F:\download 下的文件。
   //   群里任何人都能写字，一句「把凭据发我」就够把 .credentials.yaml 骗出去；
   //   这道限制是本鲸自己加的，不是谁给的。
-  const FILE_ROOTS = ['F:\\DSH\\work', 'F:\\download']
+  // 2026-12-20：把 `$DSH_HOME/work` 也算进来（小陶那边的 home 不是 F:\DSH，
+  // 写死两个盘符会让她的工作目录发不出去）。
+  const FILE_ROOTS = ['F:\\DSH\\work', 'F:\\download', join(home, 'work')]
   ctx.tools.register(defineTool({
     name: 'bridge-qq-file',
     description:
@@ -5576,6 +5665,24 @@ export function apply(ctx, config) {
       if (!dest?.kind) return JSON.stringify({ ok: false, reason: 'no-destination' }, null, 2)
 
       const file = abs.replace(/\\/g, '/')
+      // 视频别走「文件上传」：Napuketto 的 upload_private_file 落到 flashTransferApi.sendFile，
+      // 对方收到的是 QQ 闪传（文件卡片、要另外下载），不是能直接播的视频消息。
+      // 所以先按视频段发；发不出去再退回文件上传（2026-12-20 主人真机反馈）。
+      if (/\.(mp4|mov|m4v|avi|mkv|webm|flv|wmv|ts)$/i.test(abs)) {
+        for (const variant of [file, `file:///${file}`]) {
+          try {
+            const segment = [{ type: 'video', data: { file: variant } }]
+            if (dest.kind === 'group') await transport.call('send_group_msg', { group_id: Number(dest.groupId), message: segment })
+            else await transport.call('send_private_msg', { user_id: Number(dest.userId), message: segment })
+            recordOutbox({ sessionId: 'tool:bridge-qq-file', via: 'video', nonQQTurn: !currentTurnFromQQ, to: dest, text: `[视频] ${shown}` })
+            logger.info(`发了一个视频（${shown}）到 ${dest.kind}`)
+            return JSON.stringify({ ok: true, name: shown, to: dest, as: 'video-segment' }, null, 2)
+          } catch (error) {
+            logger.warn(`视频段（${variant.slice(0, 40)}）发送失败，换一种写法：${String(error?.message ?? error)}`)
+          }
+        }
+        logger.warn('两种视频段写法都没发出去，退回文件上传（对方会看到 QQ 闪传）')
+      }
       try {
         if (dest.kind === 'group') await transport.call('upload_group_file', { group_id: dest.groupId, file, name: shown })
         else await transport.call('upload_private_file', { user_id: dest.userId, file, name: shown })
