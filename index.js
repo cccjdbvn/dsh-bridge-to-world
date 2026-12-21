@@ -34,6 +34,26 @@ import { createQQGate } from './lib/qq/gate.js'
 import { createQQHistory } from './lib/qq/history.js'
 import { createQQContact, QQ_CONTACT_ACTIONS } from './lib/qq/contact.js'
 import { mapOneBotRequest, renderQQRequestNotice, QQ_REQUEST_NOTICE_PREFIX } from './lib/qq/request.js'
+import {
+  createDeliveryState,
+  createQQBlockDetector,
+  enqueueDelivery,
+  matchesSummon,
+  normalizeDeliveryState,
+  normalizeReplyMode as normalizeQQReplyMode,
+  requestSourceOf,
+  sourceDestination,
+  sourceKeyOf,
+  sourceOfInbound,
+  sameSource,
+  summonNames,
+  takeAllForSource,
+  takeNextBatch,
+  DEFAULT_LEAVE_TEXT,
+  DEFAULT_SUMMON_NAMES,
+  NO_RECIPIENT_TEXT,
+  SUMMON_REMINDER,
+} from './lib/qq/delivery.js'
 import { createDouyinAuthor } from './lib/douyin/author.js'
 import { createDouyinShare } from './lib/douyin/share.js'
 import { createDouyinDmSend } from './lib/douyin/dm-send.js'
@@ -245,8 +265,10 @@ export const Config = Schema.object({
   replyWithQuote: Schema.boolean().default(false).description('回复时引用触发那条消息（[CQ:reply]）。'),
   atOnlyInGroup: Schema.boolean().default(false).description('群里只有被 @ 才处理（比概率唤醒更严的闸门）。'),
   stripMarkdown: Schema.boolean().default(true).description('出站前去掉 Markdown 标记（QQ 不渲染）。'),
-  replyMode: Schema.string().default('marker').description("出站方式：'marker'（默认，只发 [QQ]…[/QQ] 块里的内容）｜'tool'（不用标记块，改由 bridge-qq-send 工具发送）｜'always'（整轮回复都发，旧行为）。"),
+  replyMode: Schema.string().default('marker').description("出站方式：'marker'（默认，只发 [QQ]…[/QQ] 块里的内容；默认用 QQ 块，用工具会多出一倍花费）｜'tool'（不用标记块，改由 bridge-qq-send 工具发送）。旧配置里的 'always' 按 marker 处理。"),
   replyHint: Schema.boolean().default(false).description("replyMode='tool' 时，入站消息末尾是否附「（回 QQ：用 bridge-qq-send 工具）」这一行。默认 false（不附，2026-12-20 主人要求两边都不要这条尾巴）；设 true 才会附。"),
+  summonNames: Schema.array(Schema.string()).default([]).description('「主人呼唤」的称呼列表：主人 QQ 私聊正文包含任一称呼就提醒你。空 = 默认只用「小鱼」；配了就只看列表。'),
+  leaveMessage: Schema.string().default(DEFAULT_LEAVE_TEXT).description('bridge-qq-switch-to-user 切换回主人前，先发给当前源的暂离话术。'),
   outboundConfirm: Schema.boolean().default(true).description('非 QQ 轮（从 DSH 界面发起的那一轮）第一次调 bridge-qq-send 时，是否先空回一句「确认要发吗」。默认 true（作者原设计，防误发）；设 false = 一次调用就直接发到 QQ。'),
   voiceId: Schema.string().default('').description('Breeze 音色 id（voc_ 开头，bridge-qq-voice 用）；留空 = 不能发语音。'),
   voiceEnvFile: Schema.string().default('').description('存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。'),
@@ -345,8 +367,10 @@ const BridgeSettings = Schema.object({
   replyWithQuote: Schema.boolean().default(false).description('回复时引用触发的那条消息。'),
   atOnlyInGroup: Schema.boolean().default(false).description('群里只有被 @ 才处理（比概率唤醒更严的闸门）。'),
   stripMarkdown: Schema.boolean().default(true).description('出站前去掉 Markdown 标记（QQ 不渲染）。'),
-  replyMode: Schema.string().default('marker').description("出站闸门（开关）：'marker' = 标记块发送（默认）｜'tool' = **关掉标记块**，改用 bridge-qq-send 工具发送｜'always' = 整轮都发（旧行为，慎用）。"),
+  replyMode: Schema.string().default('marker').description("出站闸门（开关）：'marker' = 标记块发送（默认；默认用 QQ 块，用工具会多出一倍花费）｜'tool' = **关掉标记块**，改用 bridge-qq-send 工具发送。旧值 'always' 按 marker 处理。"),
   replyHint: Schema.boolean().default(false).description("replyMode='tool' 时，入站末尾是否附「（回 QQ：用 bridge-qq-send 工具）」。默认 false（不附）；设 true 才附。"),
+  summonNames: Schema.array(Schema.string()).default([]).description('「主人呼唤」的称呼列表：空 = 默认只用「小鱼」；配了就只看列表（正文 trim 后包含任一称呼即命中）。'),
+  leaveMessage: Schema.string().default(DEFAULT_LEAVE_TEXT).description('bridge-qq-switch-to-user 切换回主人前，先发给当前源的暂离话术（固定文案，工具不带参数）。'),
   outboundConfirm: Schema.boolean().default(true).description('从 DSH 界面发起的那一轮，第一次调 bridge-qq-send 是否先空回一句「确认要发吗」。关掉＝一次调用直接发。'),
   voiceId: Schema.string().default('').description('Breeze 音色 id；发给 bridge-qq-voice 用。留空 = 不能发语音。'),
   voiceEnvFile: Schema.string().default('').description('存 BREEZE_API_KEY 的 .env 文件路径；留空 = 不启用语音。'),
@@ -583,6 +607,8 @@ export function apply(ctx, config) {
         atOnlyInGroup: config.atOnlyInGroup === true,
         stripMarkdown: config.stripMarkdown !== false,
         replyMode: normalizeReplyMode(config.replyMode),
+        summonNames: (config.summonNames ?? []).map(String),
+        leaveMessage: config.leaveMessage ?? DEFAULT_LEAVE_TEXT,
         outboundConfirm: config.outboundConfirm !== false,
         voiceId: config.voiceId ?? '',
         voiceEnvFile: config.voiceEnvFile ?? '',
@@ -646,6 +672,13 @@ export function apply(ctx, config) {
       // 用户写进 settings.json 的值就会静默丢失（2026-12-20 尾巴关不掉就是栽在这）。
       // 取值用「严格等 true」：没配、配了 null、老的 config 里根本没这个键，一律算不附。
       replyHint: (s.replyHint ?? config.replyHint) === true,
+      summonNames: (Array.isArray(s.summonNames ?? config.summonNames)
+        ? (s.summonNames ?? config.summonNames)
+        : []
+      )
+        .map((value) => String(value ?? '').trim())
+        .filter(Boolean),
+      leaveMessage: String(s.leaveMessage ?? config.leaveMessage ?? DEFAULT_LEAVE_TEXT).trim() || DEFAULT_LEAVE_TEXT,
       outboundConfirm: (s.outboundConfirm ?? config.outboundConfirm) !== false,
       voiceId: String(s.voiceId ?? config.voiceId ?? '').trim(),
       voiceEnvFile: String(s.voiceEnvFile ?? config.voiceEnvFile ?? '').trim(),
@@ -995,6 +1028,8 @@ export function apply(ctx, config) {
     listening: null,
     // 群回复节流台账：groupId -> { lastAt, stamps[] }（2026-10-27）
     groupThrottle: {},
+    // T-QQ-DELIVERY-20261221：单源轮次状态（当前源 S / pending / 最近 owner 私聊）。
+    delivery: createDeliveryState(),
   }
   loadState()
 
@@ -1010,6 +1045,7 @@ export function apply(ctx, config) {
       if (raw?.lastMessageId !== undefined) state.lastMessageId = raw.lastMessageId
       if (raw?.listening && typeof raw.listening === 'object') state.listening = raw.listening
       if (raw?.groupThrottle && typeof raw.groupThrottle === 'object') state.groupThrottle = raw.groupThrottle
+      if (raw?.delivery) state.delivery = normalizeDeliveryState(raw.delivery)
     } catch (error) {
       logger.warn(`state load failed: ${error?.message ?? error}`)
     }
@@ -1471,7 +1507,6 @@ export function apply(ctx, config) {
     // 单条入站也要封顶：有人贴一篇长文过来，不该把上下文整片吃掉。
     const base = `[QQ · ${where}] ${who}：${truncateText(msg.text, MAX_INBOUND_CHARS)}`
     // 每一轮都只在该轮的入站上写“怎么回”——这是**逐轮**的信号，不靠常驻提示。
-    if (s?.replyMode === 'always') return base
     // 尾巴是**逐轮**的提醒，默认不附（2026-12-20 主人：两边、无论 QQ 块模式还是工具模式，
     // 入站都只留 `[QQ · 私聊] 谁：正文`）。要附就把 replyHint 显式设成 true。
     if (s?.replyMode === 'tool') return s?.replyHint === true ? `${base}\n（回 QQ：用 bridge-qq-send 工具）` : base
@@ -2266,74 +2301,8 @@ export function apply(ctx, config) {
     })
   }
 
-  async function handleInbound(msg) {
-    const s = readSettings()
-    const d = decide(msg, s)
-
-    // 2026-11-16：入站合并——同桌的同一人 1.2 秒内连发几条，只唤醒一次。
-    // 后来的几条不进本轮快照，塞进正在等的那一轮，由它一起带出来。
-    // 带图的不管（图有自己的落盘与占位符对齐，混进来会把 [图片] 的位置弄错）。
-    const mergeKey = msg.groupId ? `group:${msg.groupId}:${msg.userId}` : `private:${msg.userId}`
-    const hasImages = (Array.isArray(msg.images) && msg.images.length > 0) || (Array.isArray(msg.files) && msg.files.length > 0)
-    if (mergeWindow && !hasImages && d.action !== 'drop' && Date.now() <= mergeWindow.until && mergeWindow.key === mergeKey) {
-      mergeWindow.items.push(String(msg.text ?? ''))
-      pushLog({ kind: 'inbound', decision: 'merged', reason: 'merge-window', who: msg.userId, group: msg.groupId ?? null, text: String(msg.text ?? '').slice(0, 200) })
-      rememberDestination(msg)
-      return { action: 'merged', reason: 'merge-window', delivered: false }
-    }
-    // 有人正在说话：出站要是发到一半，下一块就别发了。
-    // 顺带记下「这一轮是谁叫起来的」——标记块出站时认它，不认最近一条入站。
-    if (d.action === 'wake') {
-      inboundInterrupted = true
-      turnOrigin = msg.groupId
-        ? { kind: 'group', groupId: String(msg.groupId) }
-        : msg.userId ? { kind: 'private', userId: String(msg.userId) } : null
-    }
-    // 2026-11-06：群里的「跟随窗」——被叫起来的这一下自动开一个短窗（listenIdleMinutes > 0 时）。
-    // 之后每往这个群发一句就把窗重置一次，N 分钟没再发就自己关。
-    // 放在节流之前：节流把 wake 改成 record 时，人其实已经被叫醒了，窗该照开。
-    if (d.action === 'wake' && msg.groupId && Number(s.listenIdleMinutes) > 0 && followWindowAllowed(msg, s)) {
-      const key = `group:${msg.groupId}`
-      state.listening = { key, until: Date.now() + Number(s.listenIdleMinutes) * 60000, setAt: Date.now() }
-    }
-    // 群回复节流：只挡群消息，私聊不受影响。
-    if (d.action === 'wake' && msg.groupId && !groupThrottleAllow(msg.groupId, s)) {
-      d.action = 'record'
-      d.reason = 'throttled'
-    }
-    // 保留引用：唤醒失败时把这一条就地改成 `wake-failed`。修之前失败也写着 `wake`，事后查不出问题。
-    const inboundLog = pushLog({ kind: 'inbound', decision: d.action, reason: d.reason, who: msg.userId, group: msg.groupId ?? null, text: String(msg.text ?? '').slice(0, 200) })
-
-    // 目的地无论是否唤醒都要记：这样“只记录”期间的闲聊之后也能被回复到。
-    if (d.action !== 'drop') rememberDestination(msg)
-
-    if (d.action === 'drop') return { ...d, delivered: false }
-
-    // ⚠️ **在任何 await 之前**快照缓冲。
-    // 唤醒路径后面要下载图片、还要调多模态模型写描述（好几秒），
-    // 这期间新到的消息会继续进缓冲 —— 结束时如果一把 `buffer = []`，
-    // 就会把它们一起吞掉（真机上出现过“发三张图只处理了一张”）。
-    const bufferSnapshot = state.buffer.slice()
-
-    // 2026-11-16：合并窗口——等 1.2 秒，把紧接着的几条一起带出来，别一句一轮。
-    let mergedText = ''
-    if (d.action === 'wake' && MERGE_WINDOW_MS > 0 && !mergeWindow) {
-      mergeWindow = { key: mergeKey, until: Date.now() + MERGE_WINDOW_MS, items: [] }
-      await sleepMs(MERGE_WINDOW_MS)
-      const win = mergeWindow && mergeWindow.key === mergeKey ? mergeWindow : null
-      if (win) mergeWindow = null
-      if (win && win.items.length) mergedText = win.items.filter(Boolean).join('\n')
-      if (mergedText) msg = { ...msg, text: `${msg.text ?? ''}\n${mergedText}` }
-    }
-
-    // 图片：非丢弃的消息就把图**落盘缓存**（纯 I/O，不调用模型）。
-    // 唤醒时直接读文件 —— 既保住缓冲“零模型调用”的性质，也不怕 QQ 的图片 URL 过期。
-    //
-    // ⚠️ 两个数组的分工不能混：
-    //   `cachedImages` 只装**落盘成功**的图（缓冲、附件、描述用它）；
-    //   `inlineSlots` 与正文里的 `[图片]` 占位符**逐位对齐**，落盘失败的位留 `null`。
-    // 早先只传 `cachedImages`：第 1 张落盘失败时，第 2 张的描述与短哈希会落到第 1 个
-    // 占位符上，模型把描述归给错的图。
+  /** 缓存一条入站消息的图片 / 文件 / 视频（纯 I/O + 模型描述在后面的渲染里）。 */
+  async function cacheInboundMedia(msg) {
     const cachedImages = []
     const inlineSlots = []
     if (Array.isArray(msg.images)) {
@@ -2343,8 +2312,6 @@ export function apply(ctx, config) {
         if (cached) cachedImages.push(cached)
       }
     }
-    // 文件段：能下载成图片的，按图片展开。正文里只有「文件」占位符，
-    // 所以描述不在这里拼——等 noteById 算出来再附在末尾。
     const fileImages = []
     const savedFiles = []
     if (Array.isArray(msg.files)) {
@@ -2355,7 +2322,6 @@ export function apply(ctx, config) {
         else fileImages.push(cached)
       }
     }
-    // 视频段：也落盘，正文里给出本地路径（模型能拿去抽帧/转写/转发）。
     const savedVideos = []
     if (Array.isArray(msg.videos)) {
       for (const item of msg.videos.slice(0, MAX_BUFFER_IMAGES_PER_ITEM)) {
@@ -2363,8 +2329,263 @@ export function apply(ctx, config) {
         if (cached) savedVideos.push(cached)
       }
     }
+    return { cachedImages, inlineSlots, fileImages, savedFiles, savedVideos }
+  }
+
+  // ── 单源递送（T-QQ-DELIVERY-20261221）────────────────────────────────────────
+
+  /** 从当前源解析出 QQ 目的地；源为空 / 无 owner 可回 → null（绝不回退 lastDestination）。 */
+  function currentSourceDestination() {
+    const src = state.delivery?.source
+    if (!src) return null
+    const s = readSettings()
+    const owner = state.delivery.lastOwnerId || (Array.isArray(s.ownerIds) ? s.ownerIds[0] : '')
+    return sourceDestination(src, owner)
+  }
+
+  /** 取一批 message 的 source：用户源保留 bridgeInput + identity + sentAt（用最后一条的时间）。 */
+  function sourceForDeliveryEntries(entries, s) {
+    if (entries[entries.length - 1]?.source?.kind === 'user') {
+      // 合并的用户源消息里可能混着戳一戳（没有 viaOneBotMessage）；从后往前找最后一条
+      // 能生成伴侣输入的 QQ message，保留 bridgeInput + identity + sentAt。
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const partner = partnerInboundSource(entries[i].msg ?? {}, s)
+        if (partner) return partner
+      }
+    }
+    return injectedMessageSource(legacySettings)
+  }
+
+  /** 给当前源发主人呼唤提醒 / 给空源报错：旁路上下文注入（form:'notice'），不算 QQ 消息、不改源。 */
+  function injectNoticeToTarget(text, summary) {
+    const sid = readSettings().targetSessionId
+    const agent = sid && typeof ctx.agents?.get === 'function' ? ctx.agents.get(sid) : undefined
+    if (!agent || typeof agent.inject !== 'function') return false
+    try {
+      const notice = makeMessage(text, [], { ...injectedMessageSource(legacySettings), form: 'notice', summary })
+      agent.inject(notice)
+      if (notice?.id) rememberNoticeMessageId(notice.id)
+      return true
+    } catch (error) {
+      logger.warn(`旁路提示注入失败：${error?.message ?? error}`)
+      return false
+    }
+  }
+
+  /** 主人呼唤提醒：S 存在且 ≠ 用户、主人 QQ 私聊正文命中称呼时调用；只发提醒，不改源。 */
+  function remindOwnerCalling() {
+    return injectNoticeToTarget(SUMMON_REMINDER, '主人呼唤')
+  }
+
+  /**
+   * 把一批同源消息渲染并注入为**一条** user 消息。
+   * atTurnBoundary=true → 下一轮用 followup（不挑 delivery 方式）。
+   */
+  async function deliverDeliveryBatch(batch, { atTurnBoundary = false } = {}) {
+    const entries = Array.isArray(batch?.items) ? batch.items : []
+    if (entries.length === 0) return { delivered: false, reason: 'empty-batch' }
+    const s = readSettings()
+    const bufferSnapshot = state.buffer.slice()
+    try {
+      const per = []
+      for (const entry of entries) {
+        if (!entry.msg) {
+          per.push({ entry, text: String(entry.text ?? ''), media: null })
+          continue
+        }
+        const media = await cacheInboundMedia(entry.msg)
+        per.push({ entry, msg: entry.msg, media })
+      }
+      const hasMessage = per.some((p) => p.msg)
+      const digest = hasMessage ? renderDigest(s, bufferSnapshot) : { text: '', images: [] }
+      const allImages = [...digest.images]
+      for (const p of per) if (p.media) allImages.push(...p.media.cachedImages, ...p.media.fileImages)
+      const noteById = new Map()
+      for (const img of allImages.slice(0, MAX_DESCRIBE_PER_WAKE)) {
+        const r = await describeImage(img)
+        noteById.set(img, { text: r.ok ? r.text : `（描述失败：${r.reason}）`, hash: img.hash })
+      }
+      const { blocks: imageBlocks, failures } = await loadImageBlocks(allImages)
+
+      let text = inlineImageNotes(digest.text, digest.images, noteById)
+      for (const p of per) {
+        if (!p.media) {
+          text = text ? `${text}\n\n${p.text}` : p.text
+          continue
+        }
+        // 语音：真正递进时才下载 + 听写，把 [语音] 就地换成文字。
+        let msg = p.msg
+        if (Array.isArray(msg.voices) && msg.voices.length) {
+          const voiceNotes = await transcribeInboundVoices(msg.voices)
+          if (voiceNotes.length) msg = { ...msg, text: inlineVoiceNotes(msg.text, voiceNotes) }
+        }
+        let piece = inlineImageNotes(renderInbound(msg, s), p.media.inlineSlots, noteById)
+        for (const img of [...p.media.cachedImages, ...p.media.fileImages]) {
+          if (!img?.path) continue
+          const kb = Number(img.bytes) > 0 ? `，${(Number(img.bytes) / 1024).toFixed(1)} KB` : ''
+          piece += `\n（图片文件：${img.path}${kb}）`
+        }
+        for (const img of p.media.fileImages) {
+          const note = noteById.get(img)
+          piece += `\n（文件「${img.fileName}」其实是一张图：${note?.text ?? '描述失败'}）`
+        }
+        for (const f of p.media.savedFiles) {
+          if (f.tooBig) {
+            piece += `\n（文件「${f.fileName}」太大（${(f.bytes / 1048576).toFixed(1)} MB），没存下来）`
+          } else {
+            piece += `\n（文件「${f.fileName}」已存到 ${f.path}，${(f.bytes / 1024).toFixed(1)} KB）`
+          }
+        }
+        for (const v of p.media.savedVideos) {
+          if (v.tooBig) {
+            piece += `\n（视频「${v.fileName}」太大（${(v.bytes / 1048576).toFixed(1)} MB），没存下来）`
+          } else {
+            const secs = Number(v.seconds) > 0 ? `，约 ${Math.round(Number(v.seconds))} 秒` : ''
+            piece += `\n（视频「${v.fileName}」已存到 ${v.path}，${(v.bytes / 1048576).toFixed(1)} MB${secs}）`
+          }
+        }
+        text = text ? `${text}\n\n${piece}` : piece
+      }
+      // 未唤醒摘要里的图片路径（原来与当前消息的图片一起附在末尾）。
+      for (const img of digest.images) {
+        if (!img?.path) continue
+        const kb = Number(img.bytes) > 0 ? `，${(Number(img.bytes) / 1024).toFixed(1)} KB` : ''
+        text += `\n（图片文件：${img.path}${kb}）`
+      }
+      if (failures.length > 0) text += `\n（有 ${failures.length} 张图片没能取到，原因：${failures[0]}）`
+
+      const message = makeMessage(text, imageBlocks, sourceForDeliveryEntries(entries, s))
+      lastInjectedMessageId = message?.id ?? null
+      const agent = await ensureTargetAgent()
+      const running = agent?.status === 'running'
+      const wantSteer =
+        !atTurnBoundary && (s.delivery === 'steer' || (s.delivery !== 'followup' && running))
+
+      // 旧的“这一轮是不是 QQ 源”闸门（现在只给 outboundConfirm 用）：与老路径一样在 send 前置位。
+      pendingFromQQ = true
+      if (!turnActive) {
+        currentTurnFromQQ = true
+        claimedFromQQ = true
+      }
+      if (wantSteer) currentTurnFromQQ = true
+
+      const send = () => {
+        if (wantSteer && typeof agent.steer === 'function') return agent.steer(message)
+        return agent.followup(message)
+      }
+      const delivered =
+        typeof ctx.agents?.withInitiator === 'function' ? ctx.agents.withInitiator(agent, send) : send()
+      // 同步投递成功后、这一轮随后失败：返回值会是 rejected Promise。投递已经真的发生，
+      // 绝不回滚（否则 pending 会重复注入）；只记日志。回滚只属于「投递根本没成功」。
+      if (delivered && typeof delivered.then === 'function') {
+        Promise.resolve(delivered).catch((error) => {
+          logger.warn(`投递后这一轮失败：${error?.message ?? error}`)
+        })
+      }
+      state.buffer = state.buffer.filter((m) => !bufferSnapshot.includes(m))
+      saveState()
+      logger.info(
+        `已递进 ${entries.length} 条 QQ 消息（${wantSteer ? 'steer 插话' : 'followup'}${running ? '，目标正忙' : ''}）`,
+      )
+      return { delivered: true, sessionId: agent.session?.id ?? null }
+    } catch (error) {
+      // 投递没成：把这一批放回 pending 最前面（保持到达顺序），S 清空等下一次机会，不丢消息。
+      try {
+        if (batch?.source && sameSource(state.delivery.source, batch.source)) state.delivery.source = null
+        state.delivery.pending = [...entries, ...state.delivery.pending]
+        saveState()
+      } catch {
+        /* 回滚失败不应盖住原始错误 */
+      }
+      logger.warn(`QQ 递进失败：${error?.message ?? error}`)
+      return { delivered: false, error: String(error?.message ?? error) }
+    }
+  }
+
+  /**
+   * 一条新入队消息的入口：
+   *   - 无当前源 S → 直接递进（空闲 / 输入框开的轮都如此），并成为 S；
+   *   - 与 S 同源 → 立即注入（现有 delivery 语义）；
+   *   - 异源 → 排队；主人 QQ 私聊命中称呼时另发一条旁路提醒（不改源）。
+   */
+  async function admitDeliveryEntry(entry) {
+    const s = readSettings()
+    const dstate = state.delivery
+    const cur = dstate.source
+    if (!cur) {
+      // 轮内 S 为空（典型：DSH 输入框开的轮）：普通 QQ 源只排队；主人 QQ 私聊直接原话注入。
+      // 空闲（没有正在进行的轮）时，任何合格来信都直接递进并成为 S。
+      // 重启恢复的 turnActive 可能过期（上次进程里的轮早没了）：agent 明说 idle 就不算在轮内。
+      let inTurn = turnActive
+      if (inTurn) {
+        const live = ctx.agents?.get?.(readSettings().targetSessionId)
+        if (live && live.status !== 'running') {
+          inTurn = false
+          turnActive = false
+          dstate.turnActive = false
+        }
+      }
+      if (inTurn && entry.source?.kind !== 'user') {
+        enqueueDelivery(dstate, entry)
+        saveState()
+        return { delivered: false, queued: true }
+      }
+      dstate.source = entry.source
+      saveState()
+      return await deliverDeliveryBatch({ source: entry.source, items: [entry] })
+    }
+    if (sameSource(cur, entry.source)) {
+      return await deliverDeliveryBatch({ source: entry.source, items: [entry] })
+    }
+    enqueueDelivery(dstate, entry)
+    saveState()
+    let reminded = false
+    if (entry.source?.kind === 'user' && cur.kind !== 'user' && matchesSummon(entry.msg?.text, s.summonNames)) {
+      reminded = remindOwnerCalling()
+    }
+    return { delivered: false, queued: true, reminded }
+  }
+
+  /**
+   * 入站总入口（OneBot 传输与调试工具都调它）。
+   * msg: { text, userId, nickname?, userName?, groupId?, groupName?, atSelf?, messageId? }
+   *
+   * T-QQ-DELIVERY-20261221：wake 消息不再立刻投递 —— 交给单源状态机
+   * （无 S / 同源才立刻递，异源排队，turn/end 再整批释放）。`record` 的未唤醒缓冲照旧。
+   */
+  async function handleInbound(msg) {
+    const s = readSettings()
+    const d = decide(msg, s)
+
+    if (d.action === 'wake') {
+      inboundInterrupted = true
+    }
+    // 2026-11-06：群里的「跟随窗」——被叫起来的这一下自动开一个短窗（listenIdleMinutes > 0 时）。
+    if (d.action === 'wake' && msg.groupId && Number(s.listenIdleMinutes) > 0 && followWindowAllowed(msg, s)) {
+      const key = `group:${msg.groupId}`
+      state.listening = { key, until: Date.now() + Number(s.listenIdleMinutes) * 60000, setAt: Date.now() }
+    }
+    // 群回复节流：只挡群消息，私聊不受影响。
+    if (d.action === 'wake' && msg.groupId && !groupThrottleAllow(msg.groupId, s)) {
+      d.action = 'record'
+      d.reason = 'throttled'
+    }
+    const inboundLog = pushLog({
+      kind: 'inbound',
+      decision: d.action,
+      reason: d.reason,
+      who: msg.userId,
+      group: msg.groupId ?? null,
+      text: String(msg.text ?? '').slice(0, 200),
+    })
+
+    // 目的地无论是否唤醒都要记（保留给其它功能；新出站默认用当前源，不看它）。
+    if (d.action !== 'drop') rememberDestination(msg)
+    if (d.action === 'drop') return { ...d, delivered: false }
 
     if (d.action === 'record') {
+      // 未唤醒缓冲照旧：图片落盘后进 state.buffer（纯 I/O，不调用模型）。
+      const media = await cacheInboundMedia(msg)
       state.buffer.push({
         at: Date.now(),
         userId: msg.userId ?? null,
@@ -2372,175 +2593,45 @@ export function apply(ctx, config) {
         groupId: msg.groupId ?? null,
         groupName: msg.groupName ?? null,
         text: truncateText(msg.text, MAX_BUFFER_ITEM_CHARS),
-        // 图片在收到时就已落盘，这里只存本地路径（不再是会过期的 URL）。
-        images: cachedImages,
+        images: media.cachedImages,
       })
       if (state.buffer.length > MAX_BUFFER) state.buffer = state.buffer.slice(-MAX_BUFFER)
       saveState()
       return { ...d, delivered: false }
     }
 
-    // 唤醒失败必须能从事后排查里看出来：台账条目改成 `wake-failed`，调用方拿到
-    // `wakeFailed` / `error`，函数**不向上抛**。
-    // 投递前会置位三面闸门标志。投递失败时必须回滚到置位前的值，否则一次失败的唤醒
-    // 会污染下一轮的归属判定。`gateBeforeWake` 在置位点紧前面快照，两者之间没有 await。
-    // 失败路径在清缓冲之前返回，所以缓冲不丢。
-    let gateBeforeWake = null
-    const failWake = (error) => {
-      const reason = error?.message ?? String(error)
-      if (gateBeforeWake) {
-        pendingFromQQ = gateBeforeWake.pendingFromQQ
-        currentTurnFromQQ = gateBeforeWake.currentTurnFromQQ
-        claimedFromQQ = gateBeforeWake.claimedFromQQ
-      }
-      inboundLog.decision = 'wake-failed'
-      inboundLog.error = reason
-      saveState()
-      logger.warn(`唤醒失败（${d.reason}）：${reason}`)
-      return { ...d, delivered: false, wakeFailed: true, error: reason }
+    // wake → 单源状态机。
+    const source = sourceOfInbound(msg, s.ownerIds)
+    if (source.kind === 'user') state.delivery.lastOwnerId = String(msg.userId)
+    const entry = {
+      id: state.delivery.nextId++,
+      source,
+      sourceKey: sourceKeyOf(source),
+      at: Date.now(),
+      msg: { ...msg },
     }
-
-    let agent
-    try {
-      agent = await ensureTargetAgent()
-    } catch (error) {
-      // 还没走到置位点，闸门标志本来就是“置位前的值”，不必回滚。
-      return failWake(error)
-    }
-    const digest = renderDigest(s, bufferSnapshot)
-    // 图片：缓冲里攒下的 + 本条消息的，一起下载成真正的附件。
-
-    // 失败就只留 [图片] 占位符，但把**失败原因**附在正文里 —— 否则“看不见图”对模型完全不可观测。
-    const allImages = [...digest.images, ...cachedImages, ...fileImages]
-    const { blocks: imageBlocks, failures } = await loadImageBlocks(allImages)
-    // 目标模型多半看不了图（deepseek-v4-flash 就是纯文本，附件会被系统剥成 “image omitted”）
-    // —— 所以先用多模态模型把图读成一句描述，然后**就地填回 [图片] 占位符**。
-    // （描述另起一段附在末尾是错的：模型会读成“这张图没解析出来、后面又来了一张”。）
-    // 占位符里同时带上短哈希，模型才能指着一张具体的图去 save / send 表情包。
-    const noteById = new Map()
-    for (const img of allImages.slice(0, MAX_DESCRIBE_PER_WAKE)) {
-      const r = await describeImage(img)
-      noteById.set(img, { text: r.ok ? r.text : `（描述失败：${r.reason}）`, hash: img.hash })
-    }
-
-    // 语音：唤醒时下载 + 本地听写，把正文里的 [语音] 就地换成文字。
-    // 不转写的话模型只知道「有人发了条语音」，却不知道说了什么 —— 那就是没听过。
-    let voiceNotes = []
-    if (Array.isArray(msg.voices) && msg.voices.length) {
-      voiceNotes = await transcribeInboundVoices(msg.voices)
-      if (voiceNotes.length) msg = { ...msg, text: inlineVoiceNotes(msg.text, voiceNotes) }
-    }
-
-    let text =
-      inlineImageNotes(digest.text, digest.images, noteById) +
-      inlineImageNotes(renderInbound(msg, s), inlineSlots, noteById)
-    if (failures.length > 0) text += `\n（有 ${failures.length} 张图片没能取到，原因：${failures[0]}）`
-    // 2026-12-20 主人要求：**图片本体要递进会话**，别只用一句"这图长这样"顶替她看图。
-    // 这里把每张落盘图片的绝对路径一并给出：模型能用文件工具自己打开、转录、再发出去；
-    // 描述照旧保留在上面的 `[图片#hash]：…` 里，两者不互相替代。
-    for (const img of allImages) {
-      if (!img?.path) continue
-      const kb = Number(img.bytes) > 0 ? `，${(Number(img.bytes) / 1024).toFixed(1)} KB` : ''
-      text += `\n（图片文件：${img.path}${kb}）`
-    }
-    // 文件段下载成功、且内容其实是图片的：正文的占位符是「文件」，把描述附在末尾说清楚。
-    for (const img of fileImages) {
-      const note = noteById.get(img)
-      text += `\n（文件「${img.fileName}」其实是一张图：${note?.text ?? '描述失败'}）`
-    }
-    // 非图片文件：落盘了就给本地路径（模型能自己去读）；太大没落盘的明说，别让它以为文件没发过来。
-    for (const f of savedFiles) {
-      if (f.tooBig) {
-        text += `\n（文件「${f.fileName}」太大（${(f.bytes / 1048576).toFixed(1)} MB），没存下来）`
-      } else {
-        text += `\n（文件「${f.fileName}」已存到 ${f.path}，${(f.bytes / 1024).toFixed(1)} KB）`
-      }
-    }
-    // 视频：也给本地路径。模型看不见画面，但能抽帧、能转写、能直接转发给别人。
-    for (const v of savedVideos) {
-      if (v.tooBig) {
-        text += `\n（视频「${v.fileName}」太大（${(v.bytes / 1048576).toFixed(1)} MB），没存下来）`
-      } else {
-        const secs = Number(v.seconds) > 0 ? `，约 ${Math.round(Number(v.seconds))} 秒` : ''
-        text += `\n（视频「${v.fileName}」已存到 ${v.path}，${(v.bytes / 1048576).toFixed(1)} MB${secs}）`
-      }
-    }
-    // 包一层 initiator：WS 回调本身没有发起者，而某些插件会调
-    // agents.requireInitiator() 并在无发起者时抛错。
-    const injected = makeMessage(text, imageBlocks, inboundMessageSource(msg, s, legacySettings))
-    lastInjectedMessageId = injected?.id ?? null
-
-    // 投递方式（`delivery` 设置）——宿主 loop 的 Agent 有三个现成通道：
-    //   followup: 排一轮自己的 turn（旧行为，最durable）
-    //   steer   : **插话** —— 空闲时直接起一轮，正在跑就在下一个 step 边界塞进去
-    //   inject  : 只进上下文、不唤醒（入站投递不用它；出站被拒的回注用它，见 notifyDropToSession）
-    // 'auto'（默认）：**正在跑就插话**（QQ 聊天的直觉就是要能打断），空闲时照常排队。
-    // `agent.status` 是宿主的权威状态（'idle' | 'running'）；取不到就退回 followup。
-    const running = agent?.status === 'running'
-    // 2026-10-28：群消息一律排队（两条 @ 挨着到会被 steer 合并成一条，漏回）。
-    // 2026-11-06 主人改口：三人小群里要"**可随时插队**"——正在做事的时候消息能插进来。
-    // 现在群消息和私聊一样按 delivery 走：auto = 正忙插话、空闲排队；
-    // 空闲时每一条仍然各自成轮（followup），不会互相合并。
-    const wantSteer = s.delivery === 'steer' || (s.delivery !== 'followup' && running)
-
-    // ⚠️⚠️ **必须在 send() 之前置位**。`followup()` 会**同步**启动这一轮 ——
-    // `turn/start` 当场就到达，而它会快照 pending/claim。晚一步置位 = “标还没立、轮已经开了”，
-    // 整轮哑火。（2026-09-30 真机抓到的时序：gate = { pending: true, current: false,
-    // turnActive: true, claimed: false } —— pending 对、current 错，就是置位晚了一拍的指纹。）
-    // 置位之前快照这三面闸门标志：投递失败时按它回滚（见上面的 failWake）。
-    gateBeforeWake = { pendingFromQQ, currentTurnFromQQ, claimedFromQQ }
-    pendingFromQQ = true
-    // 没有正在跑的轮就顺手认领这一轮（会观察到 turn/start）；有正在跑的轮则不能改它。
-    if (!turnActive) {
-      currentTurnFromQQ = true
-      claimedFromQQ = true
-    }
-    // 插话插进的是**正在跑的那一轮**：从这一刻起这一轮里就有 QQ 消息要回，
-    // 所以归属也得跟着算 QQ —— 否则工具会在这一轮里被拒，插话反而变成哑火。
-    if (wantSteer) currentTurnFromQQ = true
-
-    const send = () => {
-      if (wantSteer && typeof agent.steer === 'function') return agent.steer(injected)
-      return agent.followup(injected)
-    }
-    // withInitiator 抛错时改调 send()。两处的返回值都必须传出来：
-    // `followup()` / `steer()` 可能返回 rejected Promise，只有把返回值交给调用点才能挂上 catch。
-    // 那一次 send() 再抛也不能逃出本函数。
-    const deliver = () => {
-      try {
-        return ctx.agents.withInitiator(agent, send)
-      } catch {
-        return send()
-      }
-    }
-    let delivered
-    try {
-      delivered = deliver()
-    } catch (error) {
-      return failWake(error)
-    }
-    // 同步投递成功、这一轮随后才失败：返回值是 rejected Promise。不接住它，既没有人记账，
-    // 也没有人处理，进程会报 unhandled rejection。
-    // 这一路**不回滚** pendingFromQQ / currentTurnFromQQ / claimedFromQQ：投递已经真的把这一轮
-    // 开起来了，三面标志已被这一轮正常消费。事后回滚会把归属改错，破坏下一轮。
-    //（failWake 的回滚只属于“投递根本没成功”的分支。）
-    if (delivered && typeof delivered.then === 'function') {
-      Promise.resolve(delivered).catch((error) => {
-        const reason = error?.message ?? String(error)
-        inboundLog.decision = 'wake-failed'
-        inboundLog.error = `投递后这一轮失败：${reason}`
-        saveState()
-        logger.warn(`投递后这一轮失败（${d.reason}）：${reason}`)
-      })
-    }
-    logger.info(`已投递 QQ 消息（${wantSteer ? 'steer 插话' : 'followup 排队'}${running ? '，目标正忙' : ''}）`)
-    // 按快照过滤：快照里的条目**全部**移除（按对象身份比较）。
-    // 摘要有条数与字数上限，没进这一次摘要的旧条目也一起删掉，不会留到下一次唤醒。
-    // 快照之后才到的消息不在快照里，留在缓冲里等下一次唤醒。
-    state.buffer = state.buffer.filter((m) => !bufferSnapshot.includes(m))
     saveState()
-    logger.info(`woke target session (${d.reason})`)
-    return { ...d, delivered: true, sessionId: agent.session?.id ?? null }
+    let outcome
+    try {
+      outcome = await admitDeliveryEntry(entry)
+    } catch (error) {
+      inboundLog.decision = 'wake-failed'
+      inboundLog.error = String(error?.message ?? error)
+      saveState()
+      return { ...d, delivered: false, wakeFailed: true, error: String(error?.message ?? error) }
+    }
+    if (!outcome?.delivered) {
+      inboundLog.decision = outcome?.queued ? 'queued' : 'wake-failed'
+      if (outcome?.error) inboundLog.error = outcome.error
+    }
+    saveState()
+    return {
+      ...d,
+      delivered: outcome?.delivered === true,
+      queued: outcome?.queued === true,
+      reminded: outcome?.reminded === true,
+      sessionId: outcome?.sessionId ?? null,
+    }
   }
 
   // ── M2 传输层：连接管理 / 入站映射 / 出站发送 ────────────────────────────────
@@ -3099,16 +3190,12 @@ export function apply(ctx, config) {
   }
 
   /**
-   * OneBot request 事件 → 目标会话里的一条**通知**（不是一次 QQ 入站消息）。
+   * OneBot request 事件（好友申请）→ 进新的单源递送队列。
    *
-   * 与 handleInbound 的硬区别：
-   *   ① 不调 decide / 白名单 —— 申请人/群通常不在名单里，也必须通知到；
-   *   ② 不调 rememberDestination —— 不改 lastDestination / lastMessageId；
-   *   ③ 不把这一轮标成 QQ 来源：投递前清掉上一次 QQ 入站残留的 pendingFromQQ
-   *      （`turn/start` 会同步快照 `claimedFromQQ || pendingFromQQ`），也不置
-   *      claimedFromQQ；正在跑的那一轮 currentTurnFromQQ 不碰。也不动
-   *      lastInjectedMessageId —— 这一轮不算 QQ 唤醒的轮（turn/end 不会自动出站）。
-   * 同意/拒绝由目标会话显式调 bridge-qq-contact；这里没有自动写。
+   * T-QQ-DELIVERY-20261221：申请通知**全部进 pending**（不走 decide / 白名单），
+   * 源 = 申请人 QQ 号自己的一个源（request_type='friend'；群申请仍忽略）。
+   * 轮到它成为当前源时，和普通 QQ 消息一样按当前源出站（默认目的地 = 申请人私聊）。
+   * 同意 / 拒绝仍由目标会话显式调 bridge-qq-contact；这里没有自动写。
    */
   async function handleQQRequest(event) {
     const request = mapOneBotRequest(event)
@@ -3118,52 +3205,31 @@ export function apply(ctx, config) {
       return { delivered: false, reason: type === 'group' ? 'group-request-disabled' : 'unsupported-request' }
     }
     const noticeText = renderQQRequestNotice(request)
-    let agent
-    try {
-      agent = await ensureTargetAgent()
-    } catch (error) {
-      logger.warn(`QQ 申请通知送不到目标会话：${error?.message ?? error}`)
-      return { delivered: false, reason: 'no-target', error: String(error?.message ?? error) }
+    const source = requestSourceOf(request.userId)
+    const entry = {
+      id: state.delivery.nextId++,
+      source,
+      sourceKey: sourceKeyOf(source),
+      at: Date.now(),
+      text: noticeText,
+      request,
     }
-    const injected = makeMessage(noticeText)
-    // 只给会话闸门认「这条通知不是 QQ 入站」用；绝不写成 lastInjectedMessageId（那会把轮标成 QQ）。
-    lastRequestNoticeId = injected?.id ?? null
-    // ⚠️ 必须在 followup 之前清：`followup()` 可能**同步**启动这一轮（`turn/start` 当场到达，
-    // 用 `claimedFromQQ || pendingFromQQ` 快照来源）。上一轮 QQ 消息结束后 pendingFromQQ
-    // 仍是 true（它是「最近一条 user/message 的来源」，turn/end 不消费它）；不清掉的话，
-    // 申请通知轮会被误判成 QQ 唤醒的轮 → `turn/end` 把 `[QQ]` 块自动发到上一个 QQ 目的地
-    // （验收单 T-20261217-13 §2.2 / §3.4，F1）。
-    // 只在没有正在跑的轮时清：正在跑的那一轮判定不动；它后面可能排着真实 QQ 消息，
-    // 那份 pending 不能在这里顺手抹掉（轮到那条消息时 turn/start 还要靠它快照）。
-    const pendingBeforeNotice = pendingFromQQ
-    if (!turnActive) pendingFromQQ = false
-    const send = () => agent.followup(injected)
-    const deliver = () => {
-      try {
-        return typeof ctx.agents?.withInitiator === 'function' ? ctx.agents.withInitiator(agent, send) : send()
-      } catch {
-        return send()
-      }
-    }
+    saveState()
+    let outcome
     try {
-      const delivered = deliver()
-      if (delivered && typeof delivered.then === 'function') {
-        Promise.resolve(delivered).catch((error) => {
-          logger.warn(`QQ 申请通知投递后这一轮失败：${error?.message ?? error}`)
-        })
-      }
-      const source =
-        request.requestType === 'friend'
-          ? `QQ ${request.userId || '?'}`
-          : `群 ${request.groupId || '?'} / QQ ${request.userId || '?'}`
-      logger.info(`已投递 QQ 申请通知（${request.requestLabel}：${source}）`)
-      return { delivered: true }
+      outcome = await admitDeliveryEntry(entry)
     } catch (error) {
-      // 同步投递失败、这一轮根本没起来：把 pending 恢复原样，不留下副作用。
-      pendingFromQQ = pendingBeforeNotice
-      logger.warn(`QQ 申请通知投递失败：${error?.message ?? error}`)
+      logger.warn(`QQ 申请通知入队失败：${error?.message ?? error}`)
       return { delivered: false, reason: 'deliver-failed', error: String(error?.message ?? error) }
     }
+    pushLog({
+      kind: 'qq-request',
+      decision: outcome?.delivered ? 'delivered' : 'queued',
+      who: request.userId ?? null,
+      sourceKey: sourceKeyOf(source),
+    })
+    if (outcome?.delivered) logger.info(`已投递 QQ 申请通知（${request.requestLabel}：QQ ${request.userId || '?'}）`)
+    return { delivered: outcome?.delivered === true, queued: outcome?.queued === true }
   }
 
   /**
@@ -3549,8 +3615,6 @@ export function apply(ctx, config) {
 
   // ── 出站：目标会话的回复 → QQ ────────────────────────────────────────────────
 
-  let pendingReply = null
-
   /**
    * “这一轮是不是 QQ 唤醒的”——**按轮快照**，三个变量分工。
    *
@@ -3571,7 +3635,7 @@ export function apply(ctx, config) {
    */
   let pendingFromQQ = false
   let currentTurnFromQQ = false
-  let turnActive = false
+  let turnActive = state.delivery.turnActive === true
   /** 注入时对“下一轮”的直接认领（只可能由我们自己的注入置位，比 pending 权威）。 */
   let claimedFromQQ = false
   /**
@@ -3602,6 +3666,17 @@ export function apply(ctx, config) {
    * 于是**下一轮**可能被误判成“QQ 唤醒的那一轮”。
    */
   let lastDropNoticeId = null
+
+  /** 我们自己注入的旁路提示（主人呼唤 / 空源报错）id：不是 QQ 入站，不能污染老闸门。 */
+  const noticeMessageIds = new Set()
+  function rememberNoticeMessageId(id) {
+    if (!id) return
+    noticeMessageIds.add(id)
+    if (noticeMessageIds.size > 50) {
+      const first = noticeMessageIds.values().next().value
+      noticeMessageIds.delete(first)
+    }
+  }
 
   /**
    * 最近一条 QQ 好友申请通知的注入消息 id。
@@ -3651,6 +3726,8 @@ export function apply(ctx, config) {
     // 之后中途再来什么消息，都不会改这一轮的判定（这就是两个口子的解药）。
     if (event.type === 'turn/start') {
       turnActive = true
+      state.delivery.turnActive = true
+      saveState()
       // 注入时的“认领”优先：`claimedFromQQ` **只可能**由我们自己的注入置位，比 pending 更权威。
       //（早先这里无条件取 pending —— 一旦 pending 被同轮里的别的消息污染（harness 上下文）就哑火。）
       currentTurnFromQQ = claimedFromQQ || pendingFromQQ
@@ -3667,13 +3744,11 @@ export function apply(ctx, config) {
       const kind = typeof source.kind === 'string' ? source.kind : 'unknown'
       const plugin = typeof source.plugin === 'string' ? source.plugin : ''
       const mine = isOurInbound(msg)
-      // QQ 好友申请通知不是一次 QQ 入站，也不是 QQ 唤醒的一轮（F1）：清掉上一次 QQ 入站
-      // 残留的 pending，并把这一轮从 QQ 来源摘掉。`turn/start` 的快照可能早于这条
-      // user/message（通知排队 / 正在跑的轮次），所以这里还要再兜一次 current。
-      if (isQQRequestNotice(msg)) {
-        pendingFromQQ = false
-        if (turnActive) currentTurnFromQQ = false
-        noteInboundProbe(msg, kind, plugin, false, '忽略（QQ 好友申请通知，不是 QQ 触发）')
+      // T-QQ-DELIVERY-20261221：好友申请通知现在也是合法的 QQ 源（进 pending，轮到它时成为 S），
+      // 不再按「非 QQ 通知」清闸门 —— 走下面正常的「我们自己注入的 QQ 消息」分支。
+      // 我们自己的旁路提示（主人呼唤提醒 / 空源报错）不是 QQ 入站：认出来就完全不碰闸门。
+      if (noticeMessageIds.has(msg?.id)) {
+        noteInboundProbe(msg, kind, plugin, false, '忽略（桥自己的旁路提示，不是触发器）')
         return
       }
       // 出站被拒的回注不是一次 QQ 入站：认出来就完全不碰闸门。
@@ -3710,101 +3785,119 @@ export function apply(ctx, config) {
     }
 
     if (event.type === 'assistant/message') {
-      // ⚠️ surfaceOp 是事件对象的**顶层**字段（与 type/seq/time/data 同级），不在 data 里。
-      // 它是 {op:'replace', startSeq, endSeq} 时表示这条是“替换”而非“追加”，
-      // 继续累加会重复，所以直接重算为当前这条。
-      const text = messageText(data.message)
-      if (!text) return
-      pendingReply = event.surfaceOp && event.surfaceOp !== 'append' ? text : pendingReply ? `${pendingReply}\n${text}` : text
+      // T-QQ-DELIVERY-20261221：marker 改由 agent/assistant-stream 流式检测，完整块一出现就发。
+      // 这里不再攒整轮文本、不再在 turn/end 自动出站（always 已删除）。
       return
     }
 
     if (event.type === 'turn/end') {
-      const kind = typeof data.reason?.kind === 'string' ? data.reason.kind : 'unknown'
-      const raw = pendingReply
-      pendingReply = null
-      // 消费：这一轮结束，当前轮判定清空，等下一次 turn/start 重新快照。
-      const fromQQ = currentTurnFromQQ
       currentTurnFromQQ = false
       turnActive = false
       claimedFromQQ = false
       nonQQConfirmPending = false
-      // 这一轮的唤醒者：出站认它，不认最近一条入站（跟两个人聊会串）。
-      const origin = turnOrigin
-      turnOrigin = null
-      if (!raw) return
-
-      // 闸门的第一道：**只发 QQ 唤醒的那一轮**。DSH 界面里聊出来的标记块一个字都不发。
-      if (!fromQQ) {
-        logger.info('本轮不是 QQ 唤醒的（这一轮不是由 QQ 注入的消息起的），即使有标记块也不出站')
-        return
+      // 每个 turn/end 都这样：先清当前源 S，再取最早 pending 源 X 的全部 pending 整批注入开下一轮。
+      const dstate = state.delivery
+      dstate.source = null
+      dstate.turnActive = false
+      const batch = takeNextBatch(dstate)
+      saveState()
+      if (batch) {
+        // 不能同步重入 session/event（followup 可能同步引 turn/start）；排到微任务里再注入。
+        Promise.resolve()
+          .then(() => deliverDeliveryBatch(batch, { atTurnBoundary: true }))
+          .catch((error) => logger.warn(`turn/end 释放下一批失败：${error?.message ?? error}`))
       }
-
-      // 第二道 = 出站**开关**：replyMode='tool' 时这一整条路关掉，改由 bridge-qq-send 工具发。
-      const s = readSettings()
-      if (s.replyMode === 'tool') {
-        logger.info('replyMode=tool：标记块不参与出站（这一轮要发就调 bridge-qq-send 工具）')
-        return
-      }
-
-      // 默认（replyMode='marker'）**只发 [QQ]…[/QQ] 里的内容**：整轮的技术说明、
-      // 思考过程、给 DSH 看的报告都不该倒进群里。没有标记块就一个字都不发。
-      const text = s.replyMode === 'always' ? raw : extractQQReply(raw)
-      if (!text) {
-        logger.info('本轮没有 [QQ] 块，未发往 QQ')
-        return
-      }
-
-      // 只有真正发出去的消息才落 outbox 台账。
-      // 被拒绝的（含超长）不落 outbox，否则台账里会多出一条 QQ 里根本没有的消息。
-      // 被拒的结果记进独立的丢弃台账。
-      const via = s.replyMode === 'always' ? 'always' : 'marker'
-      sendToQQ(text, origin ?? undefined)
-        .then((result) => {
-          if (result?.dropped) {
-            const detail = result.reason === 'too-long' ? `（${result.length} 字 > 上限 ${result.limit} 字）` : ''
-            logger.warn(`标记块未发出：reason=${result.reason}${detail}`)
-            // 被拒的出站**不写 outbox**（那是假账），改记独立的丢弃台账。
-            recordDropped({
-              via,
-              reason: result.reason,
-              limit: result.limit ?? null,
-              length: result.length ?? null,
-              destination: origin ?? state.lastDestination,
-              sessionId: session.id,
-            })
-            // 回注会话：标记块模式下模型收不到任何反馈，会以为已经回复了。
-            notifyDropToSession(session.id, {
-              via,
-              reason: result.reason,
-              limit: result.limit ?? null,
-              length: result.length ?? null,
-            })
-            return
-          }
-          recordOutbox({
-            sessionId: session.id,
-            via,
-            endReason: kind,
-            text,
-          })
-        })
-        // 【2026-12-19】原来异常只写一行 logger.warn，账本里什么都不留，
-        // 出站失败就成了「会话说有回、QQ 里没有、台账也没有」的无头案。
-        // 现在把异常也记进丢弃台账，并回注会话。
-        .catch((e) => {
-          const detail = e?.message ?? String(e)
-          logger.warn(`sendToQQ failed: ${detail}`)
-          recordDropped({
-            via,
-            reason: 'send-failed',
-            error: detail,
-            destination: origin ?? state.lastDestination,
-            sessionId: session.id,
-          })
-          notifyDropToSession(session.id, { via, reason: 'send-failed', error: detail })
-        })
+      return
     }
+  }))
+
+  // ── 流式 [QQ] 块 → 立刻发当前源 ──────────────────────────────────────────────
+  let streamDetector = null
+  let streamAttemptId = null
+  let streamRevision = null
+  let markerSendChain = Promise.resolve()
+  let blockNoticeAt = 0
+
+  function resetStreamAccumulator(attemptId, revision) {
+    streamDetector = createQQBlockDetector()
+    streamAttemptId = attemptId
+    streamRevision = revision
+  }
+
+  /** 一出现完整的 [QQ]…[/QQ] 就调用：立刻把块内容发「当前源」；同一块只发一次。 */
+  function sendMarkerBlockNow(text) {
+    const s = readSettings()
+    if (s.replyMode === 'tool') {
+      logger.info('replyMode=tool：标记块不自动发（要发就调 bridge-qq-send 工具）')
+      return
+    }
+    const dest = currentSourceDestination()
+    if (!dest) {
+      // 源为空：不发；按系统消息（notice）类别把原因报给智能体，并告诉它改成工具显式指定。
+      const now = Date.now()
+      if (now - blockNoticeAt > 1500) {
+        blockNoticeAt = now
+        injectNoticeToTarget(
+          `[QQ] 块没有发出去：${NO_RECIPIENT_TEXT} —— 当前没有正在处理的消息源。` +
+            `要发的话请改用 bridge-qq-send 工具并显式写 userId 或 groupId。`,
+          'QQ 块未发送：需指定接收对象',
+        )
+      }
+      recordDropped({ via: 'marker', reason: 'no-destination', destination: null, sessionId: readSettings().targetSessionId })
+      return
+    }
+    const sessionId = readSettings().targetSessionId
+    markerSendChain = markerSendChain
+      .then(async () => {
+        const result = await sendToQQ(text, dest)
+        if (result?.dropped) {
+          const detail = result.reason === 'too-long' ? `（${result.length} 字 > 上限 ${result.limit} 字）` : ''
+          logger.warn(`标记块未发出：reason=${result.reason}${detail}`)
+          recordDropped({
+            via: 'marker',
+            reason: result.reason,
+            limit: result.limit ?? null,
+            length: result.length ?? null,
+            destination: dest,
+            sessionId,
+          })
+          notifyDropToSession(sessionId, {
+            via: 'marker',
+            reason: result.reason,
+            limit: result.limit ?? null,
+            length: result.length ?? null,
+          })
+          return
+        }
+        recordOutbox({ sessionId, via: 'marker', to: result?.destination ?? dest, text })
+      })
+      .catch((e) => {
+        const detail = e?.message ?? String(e)
+        logger.warn(`sendToQQ failed: ${detail}`)
+        recordDropped({ via: 'marker', reason: 'send-failed', error: detail, destination: dest, sessionId })
+        notifyDropToSession(sessionId, { via: 'marker', reason: 'send-failed', error: detail })
+      })
+  }
+
+  ctx.on('agent/assistant-stream', guarded('agent/assistant-stream', (payload) => {
+    const targetId = readSettings().targetSessionId
+    if (!targetId) return
+    const agent = payload?.agent
+    if (!agent || agent.id !== targetId) return
+    const frame = payload?.frame
+    if (!frame || typeof frame !== 'object') return
+    if (frame.type === 'start') {
+      resetStreamAccumulator(frame.attemptId, frame.revision)
+      return
+    }
+    if (frame.type === 'end') return
+    if (frame.type !== 'chunk') return
+    if (!streamDetector || frame.attemptId !== streamAttemptId || frame.revision !== streamRevision) {
+      resetStreamAccumulator(frame.attemptId, frame.revision)
+    }
+    if (frame.chunk?.type !== 'text-delta') return
+    const blocks = streamDetector.feed(frame.chunk.text)
+    for (const block of blocks) sendMarkerBlockNow(block.text)
   }))
 
   /**
@@ -3969,6 +4062,9 @@ export function apply(ctx, config) {
           recentInboundSources: inboundProbe.slice(-5),
           // 出站闸门的实时状态：currentTurnFromQQ 才是决定“这一轮发不发”的那个
           gate: { pendingFromQQ, currentTurnFromQQ, turnActive, claimedFromQQ },
+          // 新单源递送状态：当前源 S / pending / 最近 owner 私聊（持久化在 state.delivery）
+          delivery: state.delivery,
+          currentDestination: currentSourceDestination(),
           // M3：浏览器半有没有被 web 宿主组合进 boot graph。
           // 界面里看不到卡片时先看这里 —— 最常见的原因是改了 package.json 没重启。
           clientHalf: clientHalfStatus(),
@@ -4026,7 +4122,8 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'bridge-qq-send',
     description:
-      '把一条消息发到 QQ（默认发给最后一次入站的目的地）。' +
+      '把一条消息发到 QQ（默认发给**当前源**：群成员→该群，私聊→对方，主人→主人 QQ 私聊）。' +
+      '当前源为空时必须显式写 userId 或 groupId，否则返回「需指定接收对象」。' +
       '**被 QQ 唤醒的那一轮直接发**。在 DSH 界面里直接对话时：出站确认开着（默认）的话，第一次调用只回一句' +
       '"本轮不是 QQ 发起的，确认要发吗"，同一轮里再调一次才真的发出去；' +
       '关掉（outboundConfirm: false）则一次调用直接发。' +
@@ -4035,22 +4132,36 @@ export function apply(ctx, config) {
       '发出去的内容会记进 outbox（via: tool）。',
     parameters: {
       text: { type: 'string', required: true, description: '要发送的文本；超过出站字数上限时不会发出。' },
-      userId: { type: 'string', description: '私聊目标 QQ 号；与 groupId 二选一，都不给则用最后一次入站目的地。' },
+      userId: { type: 'string', description: '私聊目标 QQ 号；与 groupId 二选一，都不给则用当前源。' },
       groupId: { type: 'string', description: '群号；与 userId 二选一。' },
     },
     output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
     async execute(args) {
+      const dest = args.groupId
+        ? { kind: 'group', groupId: String(args.groupId) }
+        : args.userId
+          ? { kind: 'private', userId: String(args.userId) }
+          : currentSourceDestination()
+      if (!dest) {
+        return JSON.stringify(
+          {
+            ok: false,
+            sent: 0,
+            dropped: true,
+            reason: 'no-destination',
+            error: NO_RECIPIENT_TEXT,
+            说: `${NO_RECIPIENT_TEXT}：当前没有可用的消息源，请用 userId 或 groupId 显式指定。`,
+          },
+          null,
+          2,
+        )
+      }
       // 来源闸门（2026-10-01 起是**二次确认**，不再是硬拒绝）：
       // 不是 QQ 唤醒的那一轮，第一次调用只回一句“确认要发吗”、**一个字都不发**；
       // 同一轮里再调一次才真的发出去。DSH 侧依然不会误发（多跨一道有意识的动作），
       // 但同时保住了“我确实想让你发到 QQ”这条能力 —— 以前是彻底发不出去。
       const blocked = outboundGate('bridge-qq-send')
       if (blocked !== null) return blocked
-      const dest = args.groupId
-        ? { kind: 'group', groupId: String(args.groupId) }
-        : args.userId
-          ? { kind: 'private', userId: String(args.userId) }
-          : undefined
       try {
         const result = await sendToQQ(args.text, dest)
         // 只记真的发出去的：被拒绝的不落 outbox。
@@ -4060,7 +4171,7 @@ export function apply(ctx, config) {
             via: 'tool',
             // 非 QQ 轮的“确认后发送”要在台账里留痕，事后一眼看出这不是 QQ 唤醒的那一轮发的。
             nonQQTurn: !currentTurnFromQQ,
-            to: result?.destination ?? dest ?? state.lastDestination,
+            to: result?.destination ?? dest,
             text: args.text,
           })
         } else if (result?.dropped) {
@@ -4071,7 +4182,7 @@ export function apply(ctx, config) {
             reason: result.reason,
             limit: result.limit ?? null,
             length: result.length ?? null,
-            destination: dest ?? state.lastDestination,
+            destination: dest,
             sessionId: 'tool:bridge-qq-send',
           })
         }
@@ -4079,6 +4190,86 @@ export function apply(ctx, config) {
       } catch (error) {
         return JSON.stringify({ error: error?.message ?? String(error) }, null, 2)
       }
+    },
+  }))
+
+  // ── 主人呼唤：唯一允许的轮内换源（T-QQ-DELIVERY-20261221）────────────────────
+  ctx.tools.register(defineTool({
+    name: 'bridge-qq-switch-to-user',
+    description:
+      '主人呼唤时切回主人 QQ 私聊：先给当前源发一句设置里的暂离话术（发送失败也照样继续，结果里如实报错）→ 强制把当前源换成主人 → ' +
+      '把主人这段期间的全部积压消息按到达顺序合成一条注入这轮。' +
+      '不调用就继续当前源（主人的消息继续排队，桥不做超时判断）；当前源为空 / 已是主人 / 没有主人积压时合理 no-op。',
+    parameters: {},
+    output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+    async execute() {
+      const s = readSettings()
+      const dstate = state.delivery
+      const cur = dstate.source
+      if (!cur) {
+        return JSON.stringify({ ok: false, reason: 'no-source', 说: '现在没有当前源，不需要切换' }, null, 2)
+      }
+      if (cur.kind === 'user') {
+        return JSON.stringify({ ok: false, reason: 'already-user', 说: '当前源已经是主人 QQ 私聊' }, null, 2)
+      }
+      const userPending = takeAllForSource(dstate, { kind: 'user' })
+      if (userPending.length === 0) {
+        return JSON.stringify({ ok: false, reason: 'no-user-pending', 说: '主人那边没有积压消息，不用切过去' }, null, 2)
+      }
+      // 1. 先向当前源的目的地发暂离话术；失败也继续。
+      const dest = currentSourceDestination()
+      let leave = { sent: 0, dropped: true, reason: 'no-destination' }
+      if (dest) {
+        try {
+          leave = await sendToQQ(s.leaveMessage, dest)
+        } catch (error) {
+          leave = { sent: 0, dropped: true, reason: 'send-failed', error: String(error?.message ?? error) }
+        }
+      }
+      if (leave?.sent > 0) {
+        recordOutbox({
+          sessionId: 'tool:bridge-qq-switch-to-user',
+          via: 'tool',
+          nonQQTurn: !currentTurnFromQQ,
+          to: dest,
+          text: s.leaveMessage,
+        })
+      } else {
+        recordDropped({
+          via: 'tool',
+          reason: leave?.reason ?? 'send-failed',
+          error: leave?.error ?? null,
+          limit: leave?.limit ?? null,
+          length: leave?.length ?? null,
+          destination: dest,
+          sessionId: 'tool:bridge-qq-switch-to-user',
+        })
+      }
+      // 2. 无视限制强制把当前源改成「用户」。
+      dstate.source = { kind: 'user' }
+      saveState()
+      // 3. 主人源的全部积压按到达顺序合成一条注入。
+      const outcome = await deliverDeliveryBatch({ source: { kind: 'user' }, items: userPending })
+      const leaveSent = leave?.sent > 0
+      const result = {
+        ok: leaveSent && outcome?.delivered === true,
+        switched: outcome?.delivered === true,
+        to: 'user',
+        leaveSent,
+        leave: leave ?? null,
+        injected: userPending.length,
+        pendingLeft: state.delivery.pending.length,
+      }
+      if (!leaveSent) {
+        result.reason = leave?.reason ?? 'leave-failed'
+        result.error = leave?.error ?? leave?.reason ?? '暂离话术没发出去（仍已切回主人）'
+        result.说 = '暂离话术没发出去，但已按主人呼唤切回主人并注入积压消息。'
+      }
+      if (outcome?.delivered !== true) {
+        result.reason = result.reason ?? 'deliver-failed'
+        result.error = outcome?.error ?? '主人积压消息没能注入'
+      }
+      return JSON.stringify(result, null, 2)
     },
   }))
 
@@ -5536,10 +5727,11 @@ export function apply(ctx, config) {
     name: 'bridge-qq-voice',
     description:
       '把一句话说成语音发到 QQ：先用 Breeze 合成，再走 NapCat 的语音段。只管发语音，不发文字。' +
+      '默认发到**当前源**（可用 userId / groupId 覆盖；当前源为空且没显式指定时返回「需指定接收对象」）。' +
       '需要配置里填了 voiceId 和 voiceEnvFile（key 放在那个 .env 里，不进配置、不进日志）。',
     parameters: {
       text: { type: 'string', required: true, description: '要说的话' },
-      userId: { type: 'string', description: '私聊目标 QQ 号；与 groupId 二选一，都不给就用最后一次目的地' },
+      userId: { type: 'string', description: '私聊目标 QQ 号；与 groupId 二选一，都不给就用当前源' },
       groupId: { type: 'string', description: '群号；与 userId 二选一' },
       tone: { type: 'string', description: "语气档：'gentle'（轻、慢，念诗用这个）｜'plain'（默认，平时说话）｜'sharp'（快、起伏大）" },
       voiceId: { type: 'string', description: '临时换一个 Breeze 音色（voc_ 开头）；不填就用配置里的' },
@@ -5550,6 +5742,18 @@ export function apply(ctx, config) {
       const s = readSettings()
       const text = String(args?.text ?? '').trim()
       if (text === '') return JSON.stringify({ ok: false, reason: 'empty', 说: '没有话要说，没发' }, null, 2)
+      const dest = args?.groupId
+        ? { kind: 'group', groupId: String(args.groupId) }
+        : args?.userId
+          ? { kind: 'private', userId: String(args.userId) }
+          : currentSourceDestination()
+      if (!dest?.kind) {
+        return JSON.stringify(
+          { ok: false, reason: 'no-destination', error: NO_RECIPIENT_TEXT, 说: `${NO_RECIPIENT_TEXT}：当前没有可用的消息源，请用 userId 或 groupId 显式指定。` },
+          null,
+          2,
+        )
+      }
       if (!s.voiceId) return JSON.stringify({ ok: false, reason: 'no-voice-id', 说: '配置里没填 voiceId' }, null, 2)
       if (!s.voiceEnvFile) return JSON.stringify({ ok: false, reason: 'no-env-file', 说: '配置里没填 voiceEnvFile' }, null, 2)
       const key = readEnvValue(s.voiceEnvFile, 'BREEZE_API_KEY') || readEnvValue(s.voiceEnvFile, 'ELEVENLABS_API_KEY')
@@ -5604,13 +5808,6 @@ export function apply(ctx, config) {
         return JSON.stringify({ ok: false, reason: 'write-failed', 说: String(error?.message ?? error) }, null, 2)
       }
 
-      const dest = args?.groupId
-        ? { kind: 'group', groupId: String(args.groupId) }
-        : args?.userId
-          ? { kind: 'private', userId: String(args.userId) }
-          : state.lastDestination
-      if (!dest?.kind) return JSON.stringify({ ok: false, reason: 'no-destination', 说: '还没有任何入站目的地' }, null, 2)
-
       const segment = [{ type: 'record', data: { file: file.replace(/\\/g, '/') } }]
       try {
         if (dest.kind === 'group') await transport.call('send_group_msg', { group_id: dest.groupId, message: segment })
@@ -5643,7 +5840,8 @@ export function apply(ctx, config) {
   ctx.tools.register(defineTool({
     name: 'bridge-qq-file',
     description:
-      '把本机的一个文件发到 QQ（私聊或群）。发出去就收不回来，别拿它发凭据、日志这类东西。' +
+      '把本机的一个文件发到 QQ（默认发当前源；当前源为空时必须显式写 userId / groupId，否则返回「需指定接收对象」）。' +
+      '发出去就收不回来，别拿它发凭据、日志这类东西。' +
       '只允许 F:\\DSH\\work 和 F:\\download 下的文件。',
     parameters: {
       path: { type: 'string', required: true, description: '文件绝对路径' },
@@ -5655,6 +5853,18 @@ export function apply(ctx, config) {
     async execute(args) {
       const raw = String(args?.path ?? '').trim()
       if (raw === '') return JSON.stringify({ ok: false, reason: 'empty-path' }, null, 2)
+      const dest = args?.groupId
+        ? { kind: 'group', groupId: String(args.groupId) }
+        : args?.userId
+          ? { kind: 'private', userId: String(args.userId) }
+          : currentSourceDestination()
+      if (!dest?.kind) {
+        return JSON.stringify(
+          { ok: false, reason: 'no-destination', error: NO_RECIPIENT_TEXT, 说: `${NO_RECIPIENT_TEXT}：当前没有可用的消息源，请用 userId 或 groupId 显式指定。` },
+          null,
+          2,
+        )
+      }
       let abs
       try {
         abs = resolvePath(raw)
@@ -5669,13 +5879,6 @@ export function apply(ctx, config) {
       if (!transport.isOpen()) return JSON.stringify({ ok: false, reason: 'not-connected' }, null, 2)
 
       const shown = String(args?.name ?? '').trim() || abs.split(/[\\/]/).pop() || 'file'
-      const dest = args?.groupId
-        ? { kind: 'group', groupId: String(args.groupId) }
-        : args?.userId
-          ? { kind: 'private', userId: String(args.userId) }
-          : state.lastDestination
-      if (!dest?.kind) return JSON.stringify({ ok: false, reason: 'no-destination' }, null, 2)
-
       const file = abs.replace(/\\/g, '/')
       // 视频别走「文件上传」：Napuketto 的 upload_private_file 落到 flashTransferApi.sendFile，
       // 对方收到的是 QQ 闪传（文件卡片、要另外下载），不是能直接播的视频消息。
@@ -5858,6 +6061,19 @@ export function apply(ctx, config) {
         }
 
         if (action === 'send') {
+          const dest = args.groupId
+            ? { kind: 'group', groupId: String(args.groupId) }
+            : args.userId
+              ? { kind: 'private', userId: String(args.userId) }
+              : currentSourceDestination()
+          if (!dest?.kind) {
+            return JSON.stringify({
+              ok: false,
+              reason: 'no-destination',
+              error: NO_RECIPIENT_TEXT,
+              message: `${NO_RECIPIENT_TEXT}：当前没有可用的消息源，请用 userId 或 groupId 显式指定。`,
+            }, null, 2)
+          }
           // 与 bridge-qq-send 同一道闸门：非 QQ 轮第一次调用只回确认、一个字都不发。
           const blocked = outboundGate('bridge-qq-sticker')
           if (blocked !== null) return blocked
@@ -5878,17 +6094,6 @@ export function apply(ctx, config) {
             }, null, 2)
           }
 
-          const dest = args.groupId
-            ? { kind: 'group', groupId: String(args.groupId) }
-            : args.userId
-              ? { kind: 'private', userId: String(args.userId) }
-              : state.lastDestination
-          if (!dest?.kind) {
-            return JSON.stringify({
-              ok: false,
-              error: '还没有目的地：给 groupId 或 userId，或先等一条非丢弃的 QQ 入站消息。',
-            }, null, 2)
-          }
           if (!transport.isOpen()) {
             return JSON.stringify({ ok: false, error: 'OneBot 传输未连接，表情包没有发出去。' }, null, 2)
           }
@@ -6626,9 +6831,9 @@ export function apply(ctx, config) {
   logger.info(`ready (target=${readSettings().targetSessionId || '未设置'}, onebot=${readSettings().onebotUrl || '未配置'}, state=${statePath})`)
 }
 
-/** 出站方式的归一化：只认 'marker' | 'tool' | 'always'，别的一律当 'marker'。导出是为了可测试。 */
+/** 出站方式的归一化：只认 'tool'，其它（含旧 'always' / 未知）一律按默认 'marker'。导出是为了可测试。 */
 export function normalizeReplyMode(raw) {
-  return raw === 'always' || raw === 'tool' ? raw : 'marker'
+  return normalizeQQReplyMode(raw)
 }
 
 /** 投递方式的归一化：只认 'auto' | 'followup' | 'steer'，别的一律当 'auto'。导出是为了可测试。 */
@@ -6746,17 +6951,15 @@ export function buildUsagePrompt(s = {}) {
           '⚠️ **不是 QQ 唤醒的那一轮**（消息来自 DSH 界面）时，工具第一次调用**只会回你一句确认**、不会发出去；',
           '  确实要发到 QQ 就**再调一次**（那时才真的发），不想发就别再调，正常回答即可。',
         ]
-      : mode === 'always'
-        ? [
-            '当前是 **always 模式**：**整轮回复都会原样发到群里**（包括技术细节、路径、过程汇报）。',
-            '所以要么只写本该给群里看的话，要么把这一轮当成"公开场合"来写。',
-          ]
-        : [
-            '只有放在 [QQ] 与 [/QQ] 之间的内容才会发出去（开标记必须**独占行首**）；一轮可以写多个块。',
-            '没有块就一个字都不会发。给自己看的分析、命令、路径、结论，全部写在块外面。',
-            '回群**只用标记块**。`bridge-qq-send` 是旁路工具（测连通性、或明确要求直接发），',
-            '  别拿它当回复通道 —— 它发出去的东西同样会进群，而且会被记进 outbox 台账。',
-          ]),
+      : [
+          '只有放在 [QQ] 与 [/QQ] 之间的内容才会发出去（开标记必须**独占行首**）；一轮可以写多个块。',
+          '输出是流式的：一个块写完整（出现 [/QQ]）就立刻发到**当前源**；同一块只发一次；不会合并多个块。',
+          '没有块就一个字都不会发。给自己看的分析、命令、路径、结论，全部写在块外面。',
+          '回群**只用标记块**。`bridge-qq-send` 是旁路工具（测连通性、或明确要求直接发），',
+          '  别拿它当回复通道 —— 它发出去的东西同样会进群，而且会被记进 outbox 台账。',
+          '块只能发当前源；当前源为空时块不会发出，需要改用 `bridge-qq-send` 显式写 userId / groupId。',
+          '同一轮里只有「当前源」的消息会立刻进来；其它 QQ 来源的消息排队到下一轮。',
+        ]),
     '- 发到群里的字 = 群里每个人都会看到的话。QQ 是聊天，不是工作台。',
     '',
     '【表情包】',
@@ -6823,6 +7026,10 @@ export function buildUsagePrompt(s = {}) {
     '  默认 5 分钟、上限 60 分钟；这段时间里**同一个目的地**的普通消息也会唤醒你，不必让对方反复 @。',
     '- 窗口开着时每条普通消息都会唤醒，是实打实的花费。话题结束、对方走开、或你答完了，',
     '  就调 `bridge-qq-listen` 带 `off: true` 关掉；**别无脑常开**。',
+    '',
+    '【主人呼唤】',
+    '- 当前源不是主人 QQ 私聊时，如果主人发来含称呼的私聊，会有一条提醒；确实要先去回主人时调 `bridge-qq-switch-to-user`。',
+    '- 它会先给当前源发一句暂离话术，再切回主人；不调用就继续当前的事（用户消息排队）。',
   ].join('\n')
 }
 

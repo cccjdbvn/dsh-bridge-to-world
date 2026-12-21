@@ -151,13 +151,26 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 窗口打开时每条消息都会唤醒，产生真实费用，所以使用规则写进了注入的系统提示（“别无脑常开”）。窗口检查排在 `atOnlyInGroup` 之前，否则群里开跟随后会被“没 @ 就丢弃”掐断。
 
-## 出站：三种模式与来源闸门
+## 单源轮次与主人呼唤（T-QQ-DELIVERY-20261221）
+
+- **一轮只处理一个源 S**：群成员源 = 群号 + QQ 号；私聊（非主人）= 对方；主人 QQ 私聊 = 用户源；好友申请通知 = 申请人自己的源（与普通私聊分开）。戳一戳沿用发戳人的源。DSH 输入框消息**永远不算源**。
+- 空闲无 S：合格来信（`decide=wake` 的普通消息 / 戳一戳、好友申请通知）直接递进并成为 S。轮内 S 已存在：**同源**新消息立即注入（沿用 `delivery` 设置），其它源排队。轮内 S 为空（如 DSH 输入框开的轮）：普通 QQ 源排队；主人 QQ 私聊不提醒、直接把原话注入并成为 S。
+- **每个 `turn/end`**：清空 S → 若 pending 非空，取最早那条 pending 的源 X，把 X 的全部 pending 按到达顺序合成**一条** user 消息注入并开下一轮，S=X；pending 空则等下一条。成功发送工具**不影响**队列 / 源（旧 12 秒 CD 与「成功发送就放行」已删除）。
+- `record` 的未唤醒缓冲、用法系统提示、工具附图、被拒回注 `[QQ 出站被拒]` 不进队、不贴源。
+- 状态（S / pending / 最近 owner 私聊 / turnActive）持久化在 `bridge-to-world-state.json` 的 `delivery` 字段；旧 state 无此字段时按空状态迁移。
+- **主人呼唤**：称呼列表 `summonNames`（空 → 默认「小鱼」；配了就只看列表；正文 trim 后包含任一称呼即命中）。当 S 存在且 ≠ 用户、主人 QQ 私聊命中称呼 → 立即注入旁路提醒 `主人似乎有事找自己，要不要先去回主人？`，**不改源**，该消息进 pending。
+- 新工具 **`bridge-qq-switch-to-user`**（无参数）：调用 = 是。先给当前源发设置里的 `leaveMessage`（默认 `主人有事找我，我先过去一下`，发送失败也继续并如实报错）→ 强制 S=用户 → 把用户源全部积压按序合成一条注入；其它 pending 保留。不调用 = 桥不做任何判定、无超时。
+
+## 出站：两种模式与当前源
+
+**默认用 QQ 块（用工具会多出一倍花费）。**
 
 | `replyMode` | 行为 | 代价 |
 |---|---|---|
-| `'marker'`（默认） | 只有 `[QQ]…[/QQ]` 里的内容发出 | 零额外调用，没有反馈回路 |
+| `'marker'`（默认） | 只有 `[QQ]…[/QQ]` 里的内容发出；流式输出中一出现完整块就立刻发**当前源** | 零额外调用，没有反馈回路 |
 | `'tool'` | 关闭标记块，改用 `bridge-qq-send` 工具 | 每轮多一次模型调用，换来“是否已发出”的反馈 |
-| `'always'` | 整轮回复都发出（旧行为） | 技术内容也会进群 |
+
+旧配置里的 `'always'` / 未知值一律按默认 `marker` 处理；整轮自动出站已删除。
 
 ```
 这段技术说明、路径、思考过程都不会进群
@@ -168,12 +181,15 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 ```
 
 - **没有标记块就一个字都不发。** 宁可不回复，也不把技术内容刷进群。
-- **只对“被 QQ 唤醒的那一轮”生效。** 在 DSH 界面里聊天时标记块不发出；QQ 唤醒的那一轮里块外正文也不发出。
+- **流式即发**：边收边拼，一出现完整的 `[QQ]…[/QQ]`（开标记行首、可前导空白、内容 trim、空块不发）就立刻发**当前源**，不等 `assistant/message` 结束、更不等 `turn/end`；同一块只发一次、多块逐条发不合并、轮末不再重发。
+- **当前源为空时不发**：按系统消息（`form:'notice'`）类别回注提醒「需指定接收对象」，提示改用工具显式写 `userId` / `groupId`。
+- **`tool` 模式**：块不自动发，只有工具；marker 模式下工具仍可显式旁路。
+- **工具默认目的地 = 当前源**：群成员→所在群；用户→最近说话的 owner 私聊（无记录用 `ownerIds[0]`）；非主人私聊→对方；显式 `userId` / `groupId` 可覆盖；源为空且没显式目的地 → 返回「需指定接收对象」，不回退 `lastDestination`。
 - **来源判据**：先认消息 id（等于刚注入的那条），再认正文前缀（`[QQ · ` / `[QQ 未唤醒期间聊天记录`）。`source` 字段只作兜底——真机上出现过上游重写 `source` 导致哑火。
 - **工具调用同样过闸**：非 QQ 轮调 `bridge-qq-send`，第一次只回“确认要发吗”，同一轮再调一次才真发，确认状态按轮清零。
 - **超长不发**：超过 `replyMaxChars`（默认 1500，下限 100）一条都不发，返回 `reason: 'too-long'`。
-- **连不上或没有目的地就丢弃并记账**，不静默排队堆积。
-- **台账**：标记块发 `via: 'marker' | 'always'`，工具发 `via: 'tool'`，非 QQ 轮的确认发送另标 `nonQQTurn: true`。
+- **连不上或没有目的地就丢弃并记账**，不静默排队堆积；被拒回注 `[QQ 出站被拒]`。
+- **台账**：标记块发 `via: 'marker'`，工具发 `via: 'tool'`，非 QQ 轮的确认发送另标 `nonQQTurn: true`。
 
 ## 消息处理
 
@@ -191,7 +207,7 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 - `accountId` 取 OneBot 事件的 `self_id`，没有就用连接后拿到的机器人号（`selfId`）；`sentAt` 由事件 `time`（秒）转 ISO，没有时间就不带这个键（世界用入库时间）；昵称清洗控制字符、≤256 字符，没有昵称就不带 `speakerName`；拿不到机器人号、主人号不是纯数字或配置不对 → 回落原 source（fail closed）。
 - 世界侧需要在 `dsh-world-core@0.9.1` 的 `agent/inbox/inserted` 打本地补丁：带 `bridgeInput`+identity 的消息调 `life.contact.receive(identity, text, sentAt ?? Date.now())`，私人聊天与 `partnerAccounts` 仍由 `receive` 自己校验；VA-CfC 的既有 `cfcPartnerInput` 不用改。补丁 diff、应用/还原、升级重打、profile 配置（`qqNative.ownerQQ` 要与桥 `ownerIds` 一致；世界原生 QQ 开关保持关闭）都在 [`patches/README.md`](patches/README.md)；**desktop profile 已于 2026-12-19 19:22 安装（当前 `coreApp.js` = `F6CDCF38…`、`ownerQQ` 已配、archive 未动）并经 HMR 重组合生效（未重启 DSH），当前状态与回滚见其 §5**。没打世界补丁时 VA-CfC（配好 ownerQQ 后）仍能认，但 `life.contact` 的联系计时不更新。
-- **其它来源不变**：群聊、非主人私聊、戳一戳（notice 没有 `viaOneBotMessage`）、QQ 好友申请通知、出站被拒回注、上下文/图片附加的 `makeMessage` 默认 source 仍是原 `plugin:dsh-bridge-to-world`（legacy 宿主仍是 `{kind:'plugin',plugin:'bridge-to-world'}`）。
+- **其它来源不变**：群聊、非主人私聊、戳一戳（notice 没有 `viaOneBotMessage`）、QQ 好友申请通知、出站被拒回注、上下文/图片附加的 `makeMessage` 默认 source 仍是原 `plugin:dsh-bridge-to-world`（legacy 宿主仍是 `{kind:'plugin',plugin:'bridge-to-world'}`）。主人私聊的多条积压合并注入时仍保留 `bridgeInput` + `identity`（`sentAt` 用最后一条的时间）。
 - 自身来源闸门仍按消息 id + 正文前缀（`[QQ · ` / `[QQ 未唤醒期间聊天记录`）认，不依赖 `source.kind`；`bridge-status` 的 `recentInboundSources` 里，主人私聊现在显示 `kind: 'user'`、`ours: true`，出站闸门照常把 `[QQ]` 块发回主人一次。
 
 **图片**：
@@ -282,7 +298,7 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 ### QQ 好友申请、联系人与消息历史
 
 - **消息历史** `bridge-qq-history`（只读）：`groupId` 与 `userId` 二选一，`count` 1–50，可选 `messageSeq`。范围限于白名单 ∪ 唤醒名单，越界返回 `not-allowed` 且零 OneBot 调用；单条 500 字、总量 6000 字上限，超了标 `truncated`。
-- **申请通知**：只对好友申请（`request_type='friend'`）发通知（来源 QQ 号、附言、`flag`）；群申请事件直接忽略，只留一行日志。**只是通知**：不自动同意/拒绝、不改目的地、不自动发消息；正文前缀 `[QQ 申请]` 让闸门认出这不是 QQ 唤醒轮。
+- **申请通知**：只对好友申请（`request_type='friend'`）发通知（来源 QQ 号、附言、`flag`）；群申请事件直接忽略，只留一行日志。**只是通知**：不自动同意/拒绝、不改目的地、不自动发消息。申请通知现在也是合法 QQ 源（申请人自己的源）：空闲时直接递进，轮内排队，`turn/end` 再按 pending 顺序释放；默认出站目的地是该申请人的私聊。
 - **处理** `bridge-qq-contact`：同意/拒绝好友申请、`delete-friend`、`set-remark`、`set-avatar`，全部先过 QQ 写闸。**群申请不再支持**：`approve-group` / `reject-group` 已移除，群邀请与加群申请请在 QQ 客户端处理。`flag` 必填且必须原样用事件里的值；`set-avatar` 的 `file` 只允许存在的本地文件或 http(s) URL；能回读的会回读（`verified` 只在真读通时为 `true`），不能回读的如实给 `verified:false`。
 - **白名单联动**：`approve-friend` 回读确认已加为好友后，自动把对方 QQ 号写进私聊白名单 `whitelist`；`delete-friend` 回读确认已删除后，自动把对方从 `whitelist` 移出。两边都只改自己那一份设置文件，已在/不在就跳过，写失败只在返回的 `whitelist` 字段里报错、不影响主动作。返回体多一个 `whitelist: {ok, added|removed, already, userId, count}` 方便核对。
 
@@ -364,7 +380,9 @@ QQ 侧没有人能点“同意”，因此：
 | `whitelist` / `groupWhitelist` | `[]` | 私聊 / 群白名单；**空 = 任何来源都不能唤醒** |
 | `attachRecentChat` / `recentChatLimit` | `true` / `8` | 未唤醒聊天是否附给下次唤醒、附几条 |
 | `atOnlyInGroup` | `false` | 群里只有被 @ 才处理 |
-| `replyMode` | `'marker'` | `marker` ｜ `tool` ｜ `always` |
+| `replyMode` | `'marker'` | `marker`（默认用 QQ 块，用工具会多出一倍花费）｜ `tool`；旧值 `always` 按 marker |
+| `summonNames` | `[]` | 主人呼唤的称呼列表；空 = 默认「小鱼」 |
+| `leaveMessage` | `'主人有事找我，我先过去一下'` | `bridge-qq-switch-to-user` 的暂离话术 |
 | `delivery` | `'auto'` | `auto`（忙则插话）｜ `followup` ｜ `steer` |
 | `replyMaxChars` | `1500` | 出站上限（下限 100），超过不发 |
 | `replyWithQuote` | `false` | 回复时引用触发的那条 |
@@ -411,6 +429,7 @@ QQ 侧没有人能点“同意”，因此：
 |---|---|---|
 | `bridge-status` | `debugTools` | 设置、会话加载、连接、目的地、缓冲、最近日志、`recentInboundSources` |
 | `bridge-qq-send` | 始终 | 出站；`replyMode: 'tool'` 时是唯一出站方式 |
+| `bridge-qq-switch-to-user` | 始终 | 主人呼唤：发暂离话术 → 强制切回主人源 → 注入主人积压 |
 | `bridge-qq-sticker` | 始终 | 表情包 `list` / `save` / `send` |
 | `bridge-qq-listen` | 始终 | 会话跟随窗口开关 |
 | `bridge-qq-history` | 始终 | QQ 消息历史（只读，白名单内） |

@@ -1,5 +1,16 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-21 QQ 侧消息递送改造（T-QQ-DELIVERY-20261221，自测绿待独立验证）
+
+- **单源轮次**：新增 `lib/qq/delivery.js` 纯状态机与持久化 `state.delivery`（当前源 S / pending / `lastOwnerId` / `turnActive`）。一轮只处理一个源：无 S 时合格来信直接递进成为 S；同源新消息立即注入（沿用 `delivery`）；异源排队；**每个 `turn/end`** 清 S 并取最早 pending 源 X 的**全部** pending 按序合成一条 user 消息注入、S=X；无 pending 等下一条。删除原 12 秒 CD 与「成功发送就放行/换源」。DSH 输入框永远不算源（按 `bridgeInput`/`identity`/注入 id 认 QQ 消息，不看 `kind==='user'`）；输入框轮内 S 为空时普通 QQ 源排队、主人 QQ 私聊直接原话注入并成为用户源。
+- **进队范围**：`decide=wake` 的普通 QQ message / 戳一戳；好友申请通知（全部进队，源=申请人自己的源）；主人 QQ 私聊。`record` 未唤醒缓冲、用法系统提示、工具附图、`[QQ 出站被拒]` 回注不进队。媒体/描述/语音听写在**真正递进时**处理，不丢路径与描述。
+- **主人呼唤**：新设置 `summonNames`（空→默认「小鱼」；非空只看列表；trim 后子串命中）与 `leaveMessage`（默认「主人有事找我，我先过去一下」）。S 存在且非用户、主人 QQ 私聊命中称呼 → 注入旁路提醒「主人似乎有事找自己，要不要先去回主人？」（不改源）。新工具 `bridge-qq-switch-to-user`：先向当前源发暂离话术（失败也继续并如实报错）→ 强制 S=用户 → 用户源全部积压合成一条注入；其它 pending 保留；无积压/S=用户/无源时 no-op。
+- **删 always**：`replyMode` 只保留 `marker`（默认）与 `tool`；旧 `'always'` / 未知值按 `marker`；删除 `pendingReply` 与 turn/end 整轮出站路径。`buildUsagePrompt` 删掉 always 段，改成「流式块即发当前源」的新说明。**默认用 QQ 块（用工具会多出一倍花费）**只写进 README / CHANGELOG 与 Config/设置项 description，不进 `buildUsagePrompt` 或任何模型可见消息。
+- **marker 流式即发**：订阅 `agent/assistant-stream`（frame.type=start/chunk/end，`chunk.type==='text-delta'` 取 `chunk.text`；按 attemptId/revision 重置）。边收边拼 `[QQ]…[/QQ]`，完整块一出现就立刻发**当前源**；不等 `assistant/message`、不等 `turn/end`；同块只发一次（去重键为块起始下标，同文第二块照发）；多块逐条不合并；轮末不再重发。`tool` 模式块不自动发。当前源为空不发，按系统消息类别（`agent.inject` + `source.form='notice'`）回注报错「需指定接收对象」。
+- **四个发送工具默认当前源**：`bridge-qq-send` / `bridge-qq-voice` / `bridge-qq-sticker` / `bridge-qq-file`；群成员→所在群，用户→最近说话的 owner 私聊（无记录 `ownerIds[0]`），非主人私聊→对方；显式 `userId`/`groupId` 可覆盖；源空无目的地 → `需指定接收对象`，绝不回退 `lastDestination`。回复超长/去 Markdown/引用/outbox/dropped/被拒回注照旧。
+- **测试**：新增 `test-qq-delivery.mjs` 22 条（红 1/22 → 绿 22/22）；把 `test-qq-contact.mjs` 13 条过时期望（已移除的群申请动作、数字 id 归一化、旧 F1 语义）更新到当前行为；`test-load.mjs` 工具数 23→24；`test-bridge-partner-input.mjs` 改用 `agent/assistant-stream` 驱动 marker。runner 16 套 / 632 条（期望值来自 SUITES）。
+- **未做**：真机 / 当前 profile 安装态验证由 Lead 在 `self_test_green` 后执行（本实现者不重启、不改 profile、不同步 LITTLE）。
+
 ## 未发布 — 2026-12-20 入站图片段只给本地路径时直接读盘（Napuketto）
 
 - **真机现象**：QQ 私聊发图，会话里只有 `[QQ·私聊 …: [图片]（未描述）]`，模型看不见图。`F:\DSH_HOME_LITTLE\bridge-to-world-state.json` 记到 10:35:18 那条 `[图片]` 入站，但 `bridge-to-world-images` 里当天没有任何新文件 → 图根本没落盘，等于视觉模型一次没被调用。
