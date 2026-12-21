@@ -3816,14 +3816,16 @@ export function apply(ctx, config) {
   // ── 流式 [QQ] 块 → 立刻发当前源 ──────────────────────────────────────────────
   let streamDetector = null
   let streamAttemptId = null
-  let streamRevision = null
   let markerSendChain = Promise.resolve()
   let blockNoticeAt = 0
 
-  function resetStreamAccumulator(attemptId, revision) {
+  // 安装版 DSH 的 AssistantStreamAttempt.nextRevision() 是**每帧递增**：
+  // start 一次、每个 chunk 再各一次、end 再一次（assistant-stream.ts:49-72）。
+  // 所以 continuity 只能看 attemptId（并靠 frame.type==='start' 显式换 attempt），
+  // revision 是帧序号，绝不能拿它判断「是不是新 attempt」。
+  function resetStreamAccumulator(attemptId) {
     streamDetector = createQQBlockDetector()
     streamAttemptId = attemptId
-    streamRevision = revision
   }
 
   /** 一出现完整的 [QQ]…[/QQ] 就调用：立刻把块内容发「当前源」；同一块只发一次。 */
@@ -3889,14 +3891,14 @@ export function apply(ctx, config) {
     const frame = payload?.frame
     if (!frame || typeof frame !== 'object') return
     if (frame.type === 'start') {
-      resetStreamAccumulator(frame.attemptId, frame.revision)
+      resetStreamAccumulator(frame.attemptId)
       return
     }
     if (frame.type === 'end') return
     if (frame.type !== 'chunk') return
-    if (!streamDetector || frame.attemptId !== streamAttemptId || frame.revision !== streamRevision) {
-      resetStreamAccumulator(frame.attemptId, frame.revision)
-    }
+    // 同一 attempt 的后续 chunk（含 reasoning→text / 多 text block / 跨 chunk）
+    // revision 每帧都不同，但 detector 必须继续拼；只有换 attemptId（或还没 start 过）才重置。
+    if (!streamDetector || frame.attemptId !== streamAttemptId) resetStreamAccumulator(frame.attemptId)
     if (frame.chunk?.type !== 'text-delta') return
     const blocks = streamDetector.feed(frame.chunk.text)
     for (const block of blocks) sendMarkerBlockNow(block.text)
