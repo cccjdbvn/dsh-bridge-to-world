@@ -5979,6 +5979,7 @@ export function apply(ctx, config) {
     name: 'bridge-qq-sticker',
     description:
       '表情包：收藏群友发的图、按情绪或哈希发出去。' +
+      '默认发回当前源（群成员→所在群；用户→主人 QQ 私聊）；空源且没显式给 userId / groupId 时返回「需指定接收对象」。' +
       'action:"list" 看已登记的有哪些（可按 mood 过滤）；' +
       'action:"save" 把某张图存成表情包（给 hash，或 fromLast:true 取缓冲区里最近一张；mood 与 description 必填）；' +
       'action:"send" 发一张（给 hash 精确发，或只给 mood 在该情绪里随机挑一张）。' +
@@ -5990,8 +5991,8 @@ export function apply(ctx, config) {
       fromLast: { type: 'boolean', description: 'save 时 true = 取缓冲区里最近一张图。' },
       mood: { type: 'string', description: '情绪分类，如 无语 / 开心 / 震惊。save 必填；send 只给 mood 时随机挑一张。' },
       description: { type: 'string', description: '这张图是什么。save 必填，之后识图与发送都用它。' },
-      groupId: { type: 'string', description: '发到哪个群；与 userId 二选一，都不给则用最后一次入站目的地。' },
-      userId: { type: 'string', description: '发到哪个私聊 QQ 号。' },
+      groupId: { type: 'string', description: '发到哪个群；与 userId 二选一，都不给则用当前源。' },
+      userId: { type: 'string', description: '发到哪个私聊 QQ 号；与 groupId 二选一，都不给则用当前源。' },
     },
     output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
     async execute(args) {
