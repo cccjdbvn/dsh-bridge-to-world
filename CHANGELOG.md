@@ -8,7 +8,8 @@
 - **删 always**：`replyMode` 只保留 `marker`（默认）与 `tool`；旧 `'always'` / 未知值按 `marker`；删除 `pendingReply` 与 turn/end 整轮出站路径。`buildUsagePrompt` 删掉 always 段，改成「流式块即发当前源」的新说明。**默认用 QQ 块（用工具会多出一倍花费）**只写进 README / CHANGELOG 与 Config/设置项 description，不进 `buildUsagePrompt` 或任何模型可见消息。
 - **marker 流式即发**：订阅 `agent/assistant-stream`（frame.type=start/chunk/end，`chunk.type==='text-delta'` 取 `chunk.text`；按 attemptId/revision 重置）。边收边拼 `[QQ]…[/QQ]`，完整块一出现就立刻发**当前源**；不等 `assistant/message`、不等 `turn/end`；同块只发一次（去重键为块起始下标，同文第二块照发）；多块逐条不合并；轮末不再重发。`tool` 模式块不自动发。当前源为空不发，按系统消息类别（`agent.inject` + `source.form='notice'`）回注报错「需指定接收对象」。
 - **四个发送工具默认当前源**：`bridge-qq-send` / `bridge-qq-voice` / `bridge-qq-sticker` / `bridge-qq-file`；群成员→所在群，用户→最近说话的 owner 私聊（无记录 `ownerIds[0]`），非主人私聊→对方；显式 `userId`/`groupId` 可覆盖；源空无目的地 → `需指定接收对象`，绝不回退 `lastDestination`。回复超长/去 Markdown/引用/outbox/dropped/被拒回注照旧。
-- **测试**：新增 `test-qq-delivery.mjs` 22 条（红 1/22 → 绿 22/22）；把 `test-qq-contact.mjs` 13 条过时期望（已移除的群申请动作、数字 id 归一化、旧 F1 语义）更新到当前行为；`test-load.mjs` 工具数 23→24；`test-bridge-partner-input.mjs` 改用 `agent/assistant-stream` 驱动 marker。runner 16 套 / 632 条（期望值来自 SUITES）。
+- **FAIL 修复（v1 verifier F1–F3）**：`deliverDeliveryBatch` 不再按 `hasMessage` 跳过未唤醒摘要——只有好友申请通知等无 `msg` 的批次也会先把 `state.buffer` 的旧 record 按原 digest 规则带进 user 消息再清缓冲，不再无摘要丢弃；好友申请通知正文改成合法 QQ 源语义（成为当前源可按当前源用 `[QQ]` 块 / 发送工具回复申请人，仍不自动同意/拒绝）；`buildUsagePrompt` 开头改成「当前源」口径（源空时块不发并收到需指定接收对象的系统提示）。新增 `test-qq-delivery.mjs` A8 / A9 / G1 三条。
+- **测试**：新增 `test-qq-delivery.mjs` 25 条（首轮红 1/22 → 绿 22/22；修复轮红 22/25 → 绿 25/25）；把 `test-qq-contact.mjs` 13 条过时期望（已移除的群申请动作、数字 id 归一化、旧 F1 语义）更新到当前行为；`test-load.mjs` 工具数 23→24；`test-bridge-partner-input.mjs` 改用 `agent/assistant-stream` 驱动 marker。runner 16 套 / 635 条（期望值来自 SUITES）。
 - **未做**：真机 / 当前 profile 安装态验证由 Lead 在 `self_test_green` 后执行（本实现者不重启、不改 profile、不同步 LITTLE）。
 
 ## 未发布 — 2026-12-20 入站图片段只给本地路径时直接读盘（Napuketto）

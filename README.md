@@ -298,7 +298,7 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 ### QQ 好友申请、联系人与消息历史
 
 - **消息历史** `bridge-qq-history`（只读）：`groupId` 与 `userId` 二选一，`count` 1–50，可选 `messageSeq`。范围限于白名单 ∪ 唤醒名单，越界返回 `not-allowed` 且零 OneBot 调用；单条 500 字、总量 6000 字上限，超了标 `truncated`。
-- **申请通知**：只对好友申请（`request_type='friend'`）发通知（来源 QQ 号、附言、`flag`）；群申请事件直接忽略，只留一行日志。**只是通知**：不自动同意/拒绝、不改目的地、不自动发消息。申请通知现在也是合法 QQ 源（申请人自己的源）：空闲时直接递进，轮内排队，`turn/end` 再按 pending 顺序释放；默认出站目的地是该申请人的私聊。
+- **申请通知**：只对好友申请（`request_type='friend'`）发通知（来源 QQ 号、附言、`flag`）；群申请事件直接忽略，只留一行日志。**不会自动同意/拒绝，也不会自动出站**。申请通知是合法 QQ 源（申请人自己的源）：空闲时直接递进，轮内排队，`turn/end` 再按 pending 顺序释放；成为当前源时可按当前源用 `[QQ]` 块或发送工具回复申请人，默认出站目的地是该申请人的私聊。
 - **处理** `bridge-qq-contact`：同意/拒绝好友申请、`delete-friend`、`set-remark`、`set-avatar`，全部先过 QQ 写闸。**群申请不再支持**：`approve-group` / `reject-group` 已移除，群邀请与加群申请请在 QQ 客户端处理。`flag` 必填且必须原样用事件里的值；`set-avatar` 的 `file` 只允许存在的本地文件或 http(s) URL；能回读的会回读（`verified` 只在真读通时为 `true`），不能回读的如实给 `verified:false`。
 - **白名单联动**：`approve-friend` 回读确认已加为好友后，自动把对方 QQ 号写进私聊白名单 `whitelist`；`delete-friend` 回读确认已删除后，自动把对方从 `whitelist` 移出。两边都只改自己那一份设置文件，已在/不在就跳过，写失败只在返回的 `whitelist` 字段里报错、不影响主动作。返回体多一个 `whitelist: {ok, added|removed, already, userId, count}` 方便核对。
 

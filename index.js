@@ -2396,8 +2396,10 @@ export function apply(ctx, config) {
         const media = await cacheInboundMedia(entry.msg)
         per.push({ entry, msg: entry.msg, media })
       }
-      const hasMessage = per.some((p) => p.msg)
-      const digest = hasMessage ? renderDigest(s, bufferSnapshot) : { text: '', images: [] }
+      // 递进成功就会清掉整个 bufferSnapshot：无论这一批有没有带 msg 的入站消息
+      // （好友申请通知等只有 text），都必须先按原有 digest 规则把旧记录带进这条
+      // user 消息。不能“摘要为空还清缓冲”，否则未唤醒的 record 消息会静默丢失。
+      const digest = renderDigest(s, bufferSnapshot)
       const allImages = [...digest.images]
       for (const p of per) if (p.media) allImages.push(...p.media.cachedImages, ...p.media.fileImages)
       const noteById = new Map()
@@ -3152,10 +3154,10 @@ export function apply(ctx, config) {
       return
     }
 
-    // QQ 好友申请（OneBot request 事件）：**只通知目标会话**，由她显式调
-    // bridge-qq-contact 处理。不走 handleInbound / decide：申请人通常不在白名单，
-    // 而且入站路径会改 lastDestination、把这一轮标成 QQ 来源 → 后面会自动往 QQ 发消息。
-    // 申请不是聊天消息，这几样都不能发生（验收单 T-20261217-13）。
+    // QQ 好友申请（OneBot request 事件）→ handleQQRequest 进入单源递送队列：
+    // 源 = 申请人自己的 QQ 源；成为当前源时可按当前源用 [QQ] 块 / 发送工具回复申请人。
+    // 同意 / 拒绝仍由目标会话显式调 bridge-qq-contact 处理，不会自动执行。
+    // 申请不走 handleInbound / decide（申请人通常不在白名单）。
     // 群申请已停用：request_type='group' 在这里直接忽略，只留一行日志。
     if (event.post_type === 'request') {
       await handleQQRequest(event)
@@ -6929,9 +6931,9 @@ export function buildUsagePrompt(s = {}) {
   return [
     '你正通过 dsh-bridge-to-world 连着 QQ（可能是群聊，也可能是私聊）。',
     '',
-    '**下面这些规矩只对「被 QQ 唤醒的那一轮」生效** —— 判据是那一轮的用户消息带 `[QQ · …]` 前缀。',
-    '会话发起人也可能在 **DSH 界面里直接跟你说话**：那种消息**不带**前缀，按平常方式回答就行，',
-    '**不要用任何 QQ 出站方式**（发了也不会出去，只会让 DSH 这边的对话变得莫名其妙）。',
+    '**出站看的是「当前源」**（不是这一轮从哪里来）：当前源存在时，`[QQ]` 块（marker 模式）和发送工具默认回到当前源；',
+    '当前源为空时 `[QQ]` 块不会发出，并会收到系统提示「需指定接收对象」（改用工具显式写 userId / groupId）。',
+    '在 **DSH 界面里直接跟你说话**时也一样：只要当前源还在，`[QQ]` 块和发送工具默认回当前源；只想在 DSH 里回答，就别写 QQ 块、别调发送工具。',
     '',
     '【你会看到什么】',
     '- 入站消息形如「[QQ · 群名] 昵称：内容」；私聊时地点写成「私聊」。',
