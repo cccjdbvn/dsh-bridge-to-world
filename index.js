@@ -489,21 +489,25 @@ export function inlineImageNotes(text, images, noteById) {
  *
  * 2026-12-26 真机：商城表情「得意」的 OneBot image 段给的是
  * `.../<emoji_id>/raw300.gif`，但该地址 404；同一个 emoji_id 的
- * `300x300.png` / `200x200.png` 仍可用。只认显式 `emoji_id`，或
+ * `300x300.png` / `200x200.png` 仍可用。只认合法显式 `emoji_id`，或
  * `<前两位>-<32位ID>.gif` 这种带连字符且前缀相符的商城表情文件名；
- * 普通图片的 32 位 MD5 文件名不能猜成 CDN 地址。
+ * 显式 ID 坏掉时 fail closed（不拿文件名补猜），普通图片的 32 位 MD5
+ * 文件名与其它扩展名也不能猜成 CDN 地址。
  *
  * @param {{emojiId?: string, emoji_id?: string, rawFile?: string, name?: string, file?: string}} item
  * @returns {string[]}
  */
 export function qqEmojiCdnUrls(item) {
   const data = item && typeof item === 'object' ? item : {}
-  const explicitId = String(data.emojiId ?? data.emoji_id ?? '').trim().toLowerCase()
-  let id = /^[0-9a-f]{32}$/.test(explicitId) ? explicitId : ''
-  if (id === '') {
+  const explicitRaw = data.emojiId ?? data.emoji_id
+  let id = ''
+  if (explicitRaw !== undefined && explicitRaw !== null && String(explicitRaw).trim() !== '') {
+    id = String(explicitRaw).trim().toLowerCase()
+    if (!/^[0-9a-f]{32}$/.test(id)) return []
+  } else {
     for (const field of [data.rawFile, data.name, data.file]) {
       const leaf = String(field ?? '').trim().split(/[\\/]/).pop().split(/[?#]/)[0].toLowerCase()
-      const match = /^([0-9a-f]{2})-([0-9a-f]{32})\.(?:gif|png|jpe?g|webp)$/.exec(leaf)
+      const match = /^([0-9a-f]{2})-([0-9a-f]{32})\.gif$/.exec(leaf)
       if (match && match[1] === match[2].slice(0, 2)) {
         id = match[2]
         break
@@ -2082,25 +2086,37 @@ export function apply(ctx, config) {
   async function cacheImage(item) {
     if (!item?.url) return null
     let data = null
+    let mediaType = null
     const failures = []
+    const recordFailure = (text) => failures.push(String(text).slice(0, 500))
+    const acceptImage = (bytes) => {
+      const detected = sniffImageMediaType(bytes)
+      if (!detected) throw new Error(`不是可识别的图片（${bytes?.length ?? 0} 字节）`)
+      return detected
+    }
     try {
       mkdirSync(imageCacheDir, { recursive: true })
-      data = await readMediaBytes(item.url, 20000)
+      const bytes = await readMediaBytes(item.url, 20000)
+      mediaType = acceptImage(bytes)
+      data = bytes
     } catch (error) {
-      failures.push(`直读失败：${describeImageFetchError(error)}`)
+      recordFailure(`直读失败：${describeImageFetchError(error)}`)
     }
     // 2026-12-26：QQ 商城表情的 raw300.gif 可能是死链；先用 emoji_id 推导的
     // PNG CDN 兜底。放在 get_image 之前，避免明明可取却白等它的 20 秒超时。
     if (!data) {
       for (const cdnUrl of qqEmojiCdnUrls(item)) {
         try {
-          data = await readMediaBytes(cdnUrl, 10000)
-          if (data) {
-            logger.info(`商城表情用 PNG CDN 兜底取到图：${cdnUrl.slice(0, 120)}`)
-            break
-          }
+          const bytes = await readMediaBytes(cdnUrl, 10000)
+          // HTTP 200 可能是错误页/登录页；不能只凭「有字节」就当命中，否则会跳掉
+          // 后面的 200x200.png / get_image，还会留下没有 image-cache 台账的空壳。
+          mediaType = acceptImage(bytes)
+          data = bytes
+          logger.info(`商城表情用 PNG CDN 兜底取到图：${cdnUrl.slice(0, 120)}`)
+          break
         } catch (error) {
-          failures.push(`表情 CDN 兜底失败：${describeImageFetchError(error)}`)
+          const leaf = String(cdnUrl).split('/').pop()
+          recordFailure(`表情 CDN 兜底失败（${leaf}）：${describeImageFetchError(error)}`)
         }
       }
     }
@@ -2108,15 +2124,20 @@ export function apply(ctx, config) {
       // 最后一跳：Napuketto 这类实现可能只给文件名，真正能读的那份得问
       // get_image 换（它认 file / picUrl / md5 等一串 key）。
       try {
-        data = await fetchImageViaOneBot(item)
-        if (!data) failures.push('get_image 返回空（没换到文件）')
+        const bytes = await fetchImageViaOneBot(item)
+        if (!bytes) {
+          recordFailure('get_image 返回空（没换到文件）')
+        } else {
+          mediaType = acceptImage(bytes)
+          data = bytes
+        }
       } catch (error) {
-        failures.push(`get_image 失败：${describeImageFetchError(error)}`)
+        recordFailure(`get_image 失败：${describeImageFetchError(error)}`)
       }
     }
     if (!data) {
       // 失败必须能事后查：控制台 warn 会随宿主退出而丢，台账条目留在 state.log 里。
-      const reason = failures.join('；').slice(0, 1200) || '没有拿到字节'
+      const reason = failures.join('；') || '没有拿到字节'
       logger.warn(`图片缓存失败：${String(item?.url).slice(0, 80)} -> ${reason}`)
       pushLog({
         kind: 'image-cache',
@@ -2128,8 +2149,6 @@ export function apply(ctx, config) {
       return null
     }
     try {
-      const mediaType = sniffImageMediaType(data)
-      if (!mediaType) throw new Error(`不是可识别的图片（${data.length} 字节）`)
       const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[mediaType]
       const hash = hashOfBuffer(data)
       const path = join(imageCacheDir, `${hash}.${ext}`)
@@ -2139,7 +2158,16 @@ export function apply(ctx, config) {
       }
       return { path, mediaType, bytes: data.length, hash }
     } catch (error) {
-      logger.warn(`图片缓存失败：${String(item?.url).slice(0, 80)} -> ${error?.message ?? error}`)
+      recordFailure(`缓存落盘失败：${describeImageFetchError(error)}`)
+      const reason = failures.join('；')
+      logger.warn(`图片缓存失败：${String(item?.url).slice(0, 80)} -> ${reason}`)
+      pushLog({
+        kind: 'image-cache',
+        outcome: 'failed',
+        url: String(item?.url ?? '').slice(0, 160),
+        rawFile: String(item?.rawFile ?? '').slice(0, 240),
+        reason,
+      })
       return null
     }
   }
@@ -3424,8 +3452,17 @@ export function apply(ctx, config) {
           }),
         )
         const url = kv.url || kv.file || ''
-        if (url) images.push({ url, name: kv.file ? kv.file.split(/[\\/]/).pop() : undefined })
-        else images.push(null)
+        if (url) {
+          images.push({
+            url,
+            name: kv.file ? kv.file.split(/[\\/]/).pop() : undefined,
+            rawFile: kv.file || '',
+            emojiId: kv.emoji_id || '',
+            messageId: event.message_id ?? null,
+          })
+        } else {
+          images.push(null)
+        }
       }
       text = raw
         .replace(/\[CQ:at,qq=([^,\]]+)(?:,[^\]]*)?\]/g, (_m, qq) => (selfId !== '' && String(qq) === selfId ? '' : `@${qq} `))

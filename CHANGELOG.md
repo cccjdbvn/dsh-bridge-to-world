@@ -3,9 +3,9 @@
 ## 未发布 — 2026-12-26 QQ 商城表情 PNG CDN 兜底（T-QQ-EMOJI-FALLBACK-20261226）
 
 - **真机现象**：QQ 私聊商城表情「得意」（`emoji_id=ce95b6e07723586a721bf5f436a2d58e`）入站后只递进 `[图片]（未描述）`。原图 URL `.../raw300.gif` 404；`fetch` 得到 `fetch failed`，`get_image` 20 秒 echo 超时，NapCat 的 `downloadRichMedia` 在 120 秒后超时。原日志只留 `fetch failed`，把 `get_image` 的真实超时也盖掉。
-- **改法（只改世界桥，不动 NapCat）**：`mapOneBotMessage` 的 image item 保留 `emojiId`；`cacheImage` 在原 URL 失败后按序试 `300x300.png`、`200x200.png`（只认合法 32 位 `emoji_id`，或前缀相符的 `<前两位>-<32位ID>.gif` 文件名，普通图片 MD5 不猜），命中就直接落盘、描述、附 image block；两个都失败才继续 `get_image`。新增导出 `qqEmojiCdnUrls`。
-- **失败日志**：`describeImageFetchError` 展开 `cause/code`；`state.log` 的 image-cache reason 合并「直读失败 / CDN 兜底失败 / get_image 失败」，不再用一句泛化文案。
-- **真实验证**：本实例表情的 `300x300.png` 返回 200（205891 字节，sha256 `defd1f3929fa72f1d6f96444ef063fc1c431197f863d8fa606b71d7031488975`），`200x200.png` 返回 200（81969 字节）；隔离 `DSH_HOME` 的真实 CDN 回放走通落盘+描述+image block。新增 `test-qq-emoji-fallback.mjs` 9 条，全量 16 套变 17 套 647/647。待独立验证。
+- **改法（只改世界桥，不动 NapCat）**：`mapOneBotMessage` 的 array 与 string/CQ 两种分支都保留 `emojiId`；`cacheImage` 在原 URL 失败后按序试 `300x300.png`、`200x200.png`（只认合法 32 位 `emoji_id`，或**没有显式 ID 时**前缀相符的 `<前两位>-<32位ID>.gif` 且只认 `.gif`；显式 ID 坏掉 fail closed，普通图片 MD5 不猜）。每个候选都要通过图片魔数识别才算命中——HTTP 200 的错误页不算成功，会继续 200x200 或 `get_image`；只有全部失败才落占位符并写 `image-cache` 失败台账。新增导出 `qqEmojiCdnUrls`。
+- **失败日志**：`describeImageFetchError` 展开 `cause/code`；`state.log` 的 image-cache reason 合并「直读失败 / CDN 兜底失败 / get_image 失败」，每条有界截断但不再用总长切掉尾部候选原因；落盘失败也进台账。
+- **验证**：本实例表情的 `300x300.png` 返回 200（205891 字节，sha256 `defd1f3929fa72f1d6f96444ef063fc1c431197f863d8fa606b71d7031488975`），`200x200.png` 返回 200（81969 字节）；隔离 `DSH_HOME` 的真实 CDN 回放走通落盘+描述+image block。`test-qq-emoji-fallback.mjs` 经独立 verifier v1 的 F1–F4 反例修复后 **13 条**（含 string/CQ、HTTP 200 非图片、非法显式 ID、扩展名收口），全量 **17 套 651 条**。独立验证结果见验证报告。
 
 ## 未发布 — 2026-12-21 QQ 侧消息递送改造（T-QQ-DELIVERY-20261221，自测绿待独立验证）
 
