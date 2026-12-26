@@ -485,6 +485,52 @@ export function inlineImageNotes(text, images, noteById) {
 }
 
 /**
+ * QQ 商城表情的 PNG CDN 兜底地址（按 300×300、200×200 的顺序）。
+ *
+ * 2026-12-26 真机：商城表情「得意」的 OneBot image 段给的是
+ * `.../<emoji_id>/raw300.gif`，但该地址 404；同一个 emoji_id 的
+ * `300x300.png` / `200x200.png` 仍可用。只认显式 `emoji_id`，或
+ * `<前两位>-<32位ID>.gif` 这种带连字符且前缀相符的商城表情文件名；
+ * 普通图片的 32 位 MD5 文件名不能猜成 CDN 地址。
+ *
+ * @param {{emojiId?: string, emoji_id?: string, rawFile?: string, name?: string, file?: string}} item
+ * @returns {string[]}
+ */
+export function qqEmojiCdnUrls(item) {
+  const data = item && typeof item === 'object' ? item : {}
+  const explicitId = String(data.emojiId ?? data.emoji_id ?? '').trim().toLowerCase()
+  let id = /^[0-9a-f]{32}$/.test(explicitId) ? explicitId : ''
+  if (id === '') {
+    for (const field of [data.rawFile, data.name, data.file]) {
+      const leaf = String(field ?? '').trim().split(/[\\/]/).pop().split(/[?#]/)[0].toLowerCase()
+      const match = /^([0-9a-f]{2})-([0-9a-f]{32})\.(?:gif|png|jpe?g|webp)$/.exec(leaf)
+      if (match && match[1] === match[2].slice(0, 2)) {
+        id = match[2]
+        break
+      }
+    }
+  }
+  if (id === '') return []
+  const base = `https://gxh.vip.qq.com/club/item/parcel/item/${id.slice(0, 2)}/${id}`
+  return [`${base}/300x300.png`, `${base}/200x200.png`]
+}
+
+/** 图片兜底失败日志用：带上 fetch 的 cause/code，不再只剩一句 fetch failed。 */
+function describeImageFetchError(error) {
+  const parts = []
+  let current = error
+  for (let depth = 0; current && depth < 4; depth += 1) {
+    const message = String(current.message ?? current).trim()
+    const code = current.code && !message.includes(String(current.code)) ? ` (${current.code})` : ''
+    const prefix = current.name && current.name !== 'Error' ? `${current.name}: ` : ''
+    const part = `${prefix}${message}${code}`
+    if (part && !parts.includes(part)) parts.push(part)
+    current = current.cause
+  }
+  return parts.join(' ← ') || '未知错误'
+}
+
+/**
  * 戳一戳 → 合成入站消息。导出是为了可测试。
  *
  * ⚠️ 在 OneBot v11 里戳一戳是 **notice 事件**（`notice_type: 'notify'` + `sub_type: 'poke'`），
@@ -2036,23 +2082,41 @@ export function apply(ctx, config) {
   async function cacheImage(item) {
     if (!item?.url) return null
     let data = null
-    let firstError = null
+    const failures = []
     try {
       mkdirSync(imageCacheDir, { recursive: true })
       data = await readMediaBytes(item.url, 20000)
     } catch (error) {
-      firstError = error
-      // 第一跳失败不急着放弃：Napuketto 这类实现可能只给文件名，
-      // 真正能读的那份得问 get_image 换（它认 file / picUrl / md5 等一串 key）。
+      failures.push(`直读失败：${describeImageFetchError(error)}`)
+    }
+    // 2026-12-26：QQ 商城表情的 raw300.gif 可能是死链；先用 emoji_id 推导的
+    // PNG CDN 兜底。放在 get_image 之前，避免明明可取却白等它的 20 秒超时。
+    if (!data) {
+      for (const cdnUrl of qqEmojiCdnUrls(item)) {
+        try {
+          data = await readMediaBytes(cdnUrl, 10000)
+          if (data) {
+            logger.info(`商城表情用 PNG CDN 兜底取到图：${cdnUrl.slice(0, 120)}`)
+            break
+          }
+        } catch (error) {
+          failures.push(`表情 CDN 兜底失败：${describeImageFetchError(error)}`)
+        }
+      }
+    }
+    if (!data) {
+      // 最后一跳：Napuketto 这类实现可能只给文件名，真正能读的那份得问
+      // get_image 换（它认 file / picUrl / md5 等一串 key）。
       try {
         data = await fetchImageViaOneBot(item)
-      } catch (fallbackError) {
-        firstError = firstError ?? fallbackError
+        if (!data) failures.push('get_image 返回空（没换到文件）')
+      } catch (error) {
+        failures.push(`get_image 失败：${describeImageFetchError(error)}`)
       }
     }
     if (!data) {
       // 失败必须能事后查：控制台 warn 会随宿主退出而丢，台账条目留在 state.log 里。
-      const reason = `直读失败：${firstError?.message ?? '没有拿到字节'}；get_image 也没换到文件`
+      const reason = failures.join('；').slice(0, 1200) || '没有拿到字节'
       logger.warn(`图片缓存失败：${String(item?.url).slice(0, 80)} -> ${reason}`)
       pushLog({
         kind: 'image-cache',
@@ -3292,13 +3356,14 @@ export function apply(ctx, config) {
         // 否则后面的图会顶到前面那个占位符上（见 handleInbound 的 `inlineSlots`）。
         if (type === 'image') {
           const url = data.url || data.file || ''
-          // 段里再留一份「原始 file / 本条 message_id」：Napuketto 给的可能只是文件名或绝对路径，
-          // 直读失败时还要靠它们调 OneBot 的 get_image 换出真正的本地文件（见 cacheImage）。
+          // 段里再留一份「原始 file / 本条 message_id / emoji_id」：Napuketto 给的可能只是文件名
+          // 或绝对路径，直读失败时靠它们走商城表情 CDN 或 get_image 换出真正的本地文件（见 cacheImage）。
           if (url) {
             images.push({
               url: String(url),
               name: data.file ? String(data.file).split(/[\\/]/).pop() : undefined,
               rawFile: data.file ? String(data.file) : '',
+              emojiId: data.emoji_id === undefined || data.emoji_id === null ? '' : String(data.emoji_id),
               messageId: event.message_id ?? null,
             })
           } else {

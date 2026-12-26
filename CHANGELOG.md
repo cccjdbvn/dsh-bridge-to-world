@@ -1,5 +1,12 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-26 QQ 商城表情 PNG CDN 兜底（T-QQ-EMOJI-FALLBACK-20261226）
+
+- **真机现象**：QQ 私聊商城表情「得意」（`emoji_id=ce95b6e07723586a721bf5f436a2d58e`）入站后只递进 `[图片]（未描述）`。原图 URL `.../raw300.gif` 404；`fetch` 得到 `fetch failed`，`get_image` 20 秒 echo 超时，NapCat 的 `downloadRichMedia` 在 120 秒后超时。原日志只留 `fetch failed`，把 `get_image` 的真实超时也盖掉。
+- **改法（只改世界桥，不动 NapCat）**：`mapOneBotMessage` 的 image item 保留 `emojiId`；`cacheImage` 在原 URL 失败后按序试 `300x300.png`、`200x200.png`（只认合法 32 位 `emoji_id`，或前缀相符的 `<前两位>-<32位ID>.gif` 文件名，普通图片 MD5 不猜），命中就直接落盘、描述、附 image block；两个都失败才继续 `get_image`。新增导出 `qqEmojiCdnUrls`。
+- **失败日志**：`describeImageFetchError` 展开 `cause/code`；`state.log` 的 image-cache reason 合并「直读失败 / CDN 兜底失败 / get_image 失败」，不再用一句泛化文案。
+- **真实验证**：本实例表情的 `300x300.png` 返回 200（205891 字节，sha256 `defd1f3929fa72f1d6f96444ef063fc1c431197f863d8fa606b71d7031488975`），`200x200.png` 返回 200（81969 字节）；隔离 `DSH_HOME` 的真实 CDN 回放走通落盘+描述+image block。新增 `test-qq-emoji-fallback.mjs` 9 条，全量 16 套变 17 套 647/647。待独立验证。
+
 ## 未发布 — 2026-12-21 QQ 侧消息递送改造（T-QQ-DELIVERY-20261221，自测绿待独立验证）
 
 - **单源轮次**：新增 `lib/qq/delivery.js` 纯状态机与持久化 `state.delivery`（当前源 S / pending / `lastOwnerId` / `turnActive`）。一轮只处理一个源：无 S 时合格来信直接递进成为 S；同源新消息立即注入（沿用 `delivery`）；异源排队；**每个 `turn/end`** 清 S 并取最早 pending 源 X 的**全部** pending 按序合成一条 user 消息注入、S=X；无 pending 等下一条。删除原 12 秒 CD 与「成功发送就放行/换源」。DSH 输入框永远不算源（按 `bridgeInput`/`identity`/注入 id 认 QQ 消息，不看 `kind==='user'`）；输入框轮内 S 为空时普通 QQ 源排队、主人 QQ 私聊直接原话注入并成为用户源。

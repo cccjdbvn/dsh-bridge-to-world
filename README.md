@@ -217,6 +217,8 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 第 2 步是必需的：目标会话的模型常常不支持图片输入（附件会被剥成 `image omitted`），只有描述能让它知道图里有什么。单张失败重试 2 次（退避 300/600ms），仍失败就写 `（描述失败：原因）`；一次唤醒最多描述 3 张；已登记为表情包的图直接取登记表的描述，不再调模型。描述结果按 `visionModel` 缓存。
 
+**商城表情兜底**（2026-12-26）：QQ 商城表情的 `raw300.gif` 可能是死链。若 image 段带合法 32 位 `emoji_id`，或文件名是前缀相符的 `<前两位>-<32位ID>.gif`，原 URL 失败后会按序尝试 `gxh.vip.qq.com/club/item/parcel/item/<前两位>/<id>/300x300.png`、`200x200.png`，然后才走 `get_image`；命中的 PNG 照常落盘、描述并附 image block。普通图片、普通 MD5 文件名或不匹配的坏标识不会套用。所有路径都失败时，`state.log` 的 `image-cache` reason 会保留原错误（含 cause/code）、每次 CDN 失败原因和 `get_image` 失败原因。
+
 **表情包**（`bridge-qq-sticker`）：
 
 | action | 参数 | 作用 |
