@@ -63,6 +63,7 @@ import { runSelfcheck, selfcheckLoginProbe } from './lib/douyin/selfcheck.js'
 import { createWhisper } from './lib/whisper/index.js'
 import { createAudioTools } from './lib/media/audio.js'
 import { createWebReader, checkedUrl } from './lib/web/index.js'
+import { createWeatherRuntime, resolveWeatherStateDir, WEATHER_SOURCE_KIND } from './lib/weather/index.js'
 import { createFrameCapture } from './lib/media/frames.js'
 import { createAudioAnalyzer } from './lib/media/analyze.js'
 import {
@@ -3860,6 +3861,14 @@ export function apply(ctx, config) {
         noteInboundProbe(msg, kind, plugin, false, '忽略（出站被拒的回注，不是触发器）')
         return
       }
+      // weather 模块的定时播报（producer-owned plugin:… + form:'notice'）不是 QQ 入站：
+      // 它既不能让 pendingFromQQ 保持上一轮的 true（会把天气轮误判成 QQ 轮、可能触发出站），
+      // 也不能动 state.delivery —— 明确按「非 QQ 轮」处理，与人在 DSH 里打字同级。
+      if (kind === WEATHER_SOURCE_KIND) {
+        pendingFromQQ = false
+        noteInboundProbe(msg, kind, plugin, false, 'pending=false（weather 定时播报，非 QQ 源）')
+        return
+      }
       // 只更新 pending：**绝不改正在跑的那一轮**的判定。
       let effect = 'pending 不变'
       // ⚠️ 两个条件都要：`mine` 是“认出来了”（消息 id / 正文前缀），`plugin === PLUGIN_TAG`
@@ -6934,6 +6943,44 @@ export function apply(ctx, config) {
       }
     },
   }))
+
+  // ── weather：自动定位 → 三天逐小时天气状态；整点/启动/工具三种独立更新；
+  //    每天 07:00 / 18:00 向 targetSessionId 发摘要并 followup 唤醒 ────────────────
+  //
+  // 业务逻辑全在 lib/weather/**（纯函数 + IO + 运行时）；这里只接线：状态目录、
+  // 桥的 readSettings / ensureTargetAgent / makeMessage、工具注册、ctx.effect 清理、
+  // 启动触发。状态目录与桥自己的 statePath 同目录派生（测试传 statePath 即隔离）。
+  let weatherRuntime = null
+  try {
+    weatherRuntime = createWeatherRuntime({
+      stateDir: resolveWeatherStateDir({ home, statePath: config.statePath }),
+      readSettings: () => readSettings(),
+      ensureTargetAgent,
+      makeMessage: (text, blocks, source) => makeMessage(text, blocks, source),
+      logger,
+      timeZone: 'Asia/Shanghai',
+    })
+    ctx.tools.register(defineTool({
+      name: 'bridge-weather',
+      description:
+        '查询并立即刷新所在地天气（无参数）：自动按公网 IP 定位，取 Open-Meteo 三天逐小时天气（今天/明天/后天各自最高最低 + 24 个整点气温、逐时段天气/雨雪雾/风力量级），' +
+        '附未来 72 小时极端天气（国内用 nmc.cn 官方预警 + 阈值兜底，带所在地/时间/级别或强度）与今天-vs-昨天、明天-vs-今天的明显升降温（≥5℃ 才报）。' +
+        '每次调用都独立重新定位并更新状态（不复位整点计时）；失败时如实返回错误并保留上次成功状态。',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
+      async execute() {
+        const state = await weatherRuntime.update('tool')
+        return JSON.stringify(state, null, 2)
+      },
+    }))
+    ctx.effect(() => () => {
+      weatherRuntime?.stop?.()
+    })
+    // 启动触发：异步更新（不阻塞 apply；失败只记日志）；同时对齐整点与 07:00/18:00 定时器。
+    weatherRuntime.start()
+  } catch (error) {
+    logger.warn(`weather 模块接线失败（不影响桥的其它功能）：${error?.message ?? error}`)
+  }
 
   logger.info(`ready (target=${readSettings().targetSessionId || '未设置'}, onebot=${readSettings().onebotUrl || '未配置'}, state=${statePath})`)
 }

@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-30 weather 模块（T-WORLD-WEATHER-20261230，自测绿待独立验证）
+
+- **新增内部 `weather` 模块**（`lib/weather/**`，纯函数 / IO / 运行时分层，不新增第三方依赖）：公网 IP 定位链 `ipwho.is → freeipapi.com → ipapi.co → ip-api.com`；Open-Meteo 三天（今天/明天/后天）逐小时气温 + 逐日最高最低 + 逐时段天气（阴晴、雨/雪强度、雾/能见度、风力量级）；状态落盘 `<DSH_HOME>\bridge-to-world-weather\state.json`（tmp+rename 原子写，坏文件读成 null 不崩）。
+- **三种互相独立的更新触发**：每个本地整点（Asia/Shanghai `xx:00:00`）自动更新；`apply` 加载时异步启动更新（不阻塞、失败只记日志）；无参数工具 `bridge-weather` 调用即更新并返回完整状态（失败时带错误 + 上次成功状态）。工具/启动触发不复位整点计时；并发触发串行执行但每种触发都真实发起一次更新。更新失败保留上次成功状态（`updatedAt` 不动），只更新 `attemptedAt/ok/error`。
+- **极端天气（只做国内）**：优先 `nmc.cn/rest/findAlarm` 官方预警（按所在地城市名 / 省级气象台匹配，带级别与发布时间）；拿不到可匹配预警或请求失败时用 Open-Meteo 阈值兜底（暴雨/大风/大雪/雷暴/高温/低温/大雾，带所在地、预计开始时间、强度），并如实记录 nmc 状态；境外不请求 nmc、不接海外预警源。nmc 只给发布时间，`startsAt` 记发布时间并标 `startsAtKind:"issued"`，注入写「发布」；阈值事件严格只留 `now..+72h` 内预计开始的。
+- **升降温**：`changes.todayVsYesterday` 与 `changes.tomorrowVsToday`（最高对最高、最低对最低），任一 ≥5.0℃ 才报并写清方向与幅度；<5℃ 为 `null`。
+- **07:00 / 18:00 唤醒**：只发 `readSettings().targetSessionId`，用桥的 `ensureTargetAgent()` + `agent.followup(message)` 真正新起一轮；07:00 摘要 = 今天白天（07:00–18:00）；18:00 摘要 = 今天夜间（18:00–次日 07:00）+ 明天白天（07:00–18:00）；极端天气栏 / 升降温栏只在非空时出现。摘要只按当天的逐小时数据计算，状态日期不匹配或整点缺失时跳过并记日志。
+- **不污染 QQ 状态机**：唤醒消息 source = `{ kind:'plugin:dsh-bridge-to-world-weather', form:'notice', summary }`；桥的 `user/message` 判定识别该 kind 后按非 QQ 轮处理（清 `pendingFromQQ`、不动 `state.delivery.source/pending`、不触发 QQ 出站）。
+- **测试**：新增 `test-weather.mjs` 13、`test-weather-runtime.mjs` 12、`test-weather-integration.mjs` 5；`run-tests.mjs` 17 套 651 → 20 套 681（旧 17 套未改）。安装态与新会话 smoke 由 Lead 在 `self_test_green` 后执行。
+
 ## 未发布 — 2026-12-26 QQ 商城表情 PNG CDN 兜底（T-QQ-EMOJI-FALLBACK-20261226）
 
 - **真机现象**：QQ 私聊商城表情「得意」（`emoji_id=ce95b6e07723586a721bf5f436a2d58e`）入站后只递进 `[图片]（未描述）`。原图 URL `.../raw300.gif` 404；`fetch` 得到 `fetch failed`，`get_image` 20 秒 echo 超时，NapCat 的 `downloadRichMedia` 在 120 秒后超时。原日志只留 `fetch failed`，把 `get_image` 的真实超时也盖掉。
