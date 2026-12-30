@@ -63,7 +63,7 @@ import { runSelfcheck, selfcheckLoginProbe } from './lib/douyin/selfcheck.js'
 import { createWhisper } from './lib/whisper/index.js'
 import { createAudioTools } from './lib/media/audio.js'
 import { createWebReader, checkedUrl } from './lib/web/index.js'
-import { createWeatherRuntime, resolveWeatherStateDir, WEATHER_SOURCE_KIND } from './lib/weather/index.js'
+import { createWeatherRuntime, resolveWeatherStateDir, weatherEdgeProfileDir, WEATHER_SOURCE_KIND } from './lib/weather/index.js'
 import { createFrameCapture } from './lib/media/frames.js'
 import { createAudioAnalyzer } from './lib/media/analyze.js'
 import {
@@ -6952,8 +6952,14 @@ export function apply(ctx, config) {
   // 启动触发。状态目录与桥自己的 statePath 同目录派生（测试传 statePath 即隔离）。
   let weatherRuntime = null
   try {
+    const weatherStateDir = resolveWeatherStateDir({ home, statePath: config.statePath })
     weatherRuntime = createWeatherRuntime({
-      stateDir: resolveWeatherStateDir({ home, statePath: config.statePath }),
+      stateDir: weatherStateDir,
+      // 浏览器实时定位：复用桥的 createBrowserController（Edge，屏幕外/最小化），
+      // profile 用 weather 状态目录下的独立 edge-profile（不碰抖音/日常 Edge profile）。
+      createBrowserController,
+      browserProfileDir: weatherEdgeProfileDir(weatherStateDir),
+      edgeExecutablePath: String(process.env.EDGE_PATH || '').trim() || DEFAULT_EDGE,
       readSettings: () => readSettings(),
       ensureTargetAgent,
       makeMessage: (text, blocks, source) => makeMessage(text, blocks, source),
@@ -6963,7 +6969,7 @@ export function apply(ctx, config) {
     ctx.tools.register(defineTool({
       name: 'bridge-weather',
       description:
-        '查询并立即刷新所在地天气（无参数）：自动按公网 IP 定位，取 Open-Meteo 三天逐小时天气（今天/明天/后天各自最高最低 + 24 个整点气温、逐时段天气/雨雪雾/风力量级），' +
+        '查询并立即刷新所在地天气（无参数）：用 Edge 浏览器打开 Bing 搜「天气」结果页实时读取本地地区（显示到区县，预报坐标用所属城市），失败回退公网 IP 定位；取 Open-Meteo 三天逐小时天气（今天/明天/后天各自最高最低 + 24 个整点气温、逐时段天气/雨雪雾/风力量级），' +
         '附未来 72 小时极端天气（国内用 nmc.cn 官方预警 + 阈值兜底，带所在地/时间/级别或强度）与今天-vs-昨天、明天-vs-今天的明显升降温（≥5℃ 才报）。' +
         '每次调用都独立重新定位并更新状态（不复位整点计时）；失败时如实返回错误并保留上次成功状态。',
       parameters: {},

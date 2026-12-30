@@ -1,5 +1,12 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-30 weather 实时定位（T-WORLD-WEATHER-LOC-20261230，自测绿待独立验证）
+
+- **自动定位从 IP 改为 Edge 浏览器实时探测**：每次天气状态更新（整点 / 启动 / `bridge-weather` 工具）都重新用 Edge 打开 Bing 搜「天气」结果页（`lib/weather/browser.js`），读取页面本地天气卡片（如「南京市, 栖霞区」/「江苏省南京市」）与 MSN 天气链接的 `loc` 参数（base64url JSON：区县 + x/y 坐标）；不缓存上次结果、不硬编码地区。浏览器用 weather 状态目录下的独立 `edge-profile`、屏幕外/最小化、整体 45s / 单页 20s 超时、读完必定 `close()`；不碰日常 Edge 与抖音浏览器 profile，不登录、不点「允许位置访问」、不改系统定位设置。
+- **显示到区县、坐标用所属城市**：新增 `lib/weather/geocode.js`（Open-Meteo 城市 geocoding：`南京市` 去后缀尝试 `南京`、多候选、只认中国且优先同省；BigDataCloud 反向地理编码补城市/省/国家）；`state.location` 新增 `district` 与 `displayName`（如「南京市栖霞区」），`city` 保留城市级（南京市）；`latitude/longitude` 用城市 geocode 坐标，浏览器 x/y 记入 `browserLatitude/browserLongitude`。07:00/18:00 摘要头部、工具返回与日志显示到区县；nmc 预警匹配仍用城市级/省级名。
+- **失败回退与诊断**：浏览器启动/页面/超时/解析/城市 geocoding 失败时回退现有 IP 链（`ipwho.is → freeipapi.com → ipapi.co → ip-api.com` 顺序不变），城市 geocoding 失败可先用浏览器 x/y；`diagnostics.locationAttempts` 记录 browser、反向地理编码、城市 geocode 与各 IP provider 的每次尝试（含失败原因）；全失败不编造地区、不崩。
+- **测试**：新增 `test-weather-location.mjs` 15（解析/geocode/反向/每次更新都探测/回退/生命周期）与 `test-lib/weather-location-fixture.mjs`；`test-weather-integration.mjs` I1 仅加强接线断言（browser 尝试 + IP 回退），其余既有 weather 测试期望未改；`run-tests.mjs` 20 套 681 → **21 套 696**（全量 696/696、失败套数 0）。
+
 ## 未发布 — 2026-12-30 weather 模块（T-WORLD-WEATHER-20261230，自测绿待独立验证）
 
 - **新增内部 `weather` 模块**（`lib/weather/**`，纯函数 / IO / 运行时分层，不新增第三方依赖）：公网 IP 定位链 `ipwho.is → freeipapi.com → ipapi.co → ip-api.com`；Open-Meteo 三天（今天/明天/后天）逐小时气温 + 逐日最高最低 + 逐时段天气（阴晴、雨/雪强度、雾/能见度、风力量级）；状态落盘 `<DSH_HOME>\bridge-to-world-weather\state.json`（tmp+rename 原子写，坏文件读成 null 不崩）。

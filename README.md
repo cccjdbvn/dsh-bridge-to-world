@@ -53,7 +53,7 @@
 | QQ 空间 | 读动态、读评论（含楼中楼）、评论、回复、读回核对、改签名 |
 | 声音与画面 | 语音条转写、本地 whisper 听写、音频分析、Breeze 合成语音、抽帧原图直达 |
 | 电脑操控 | `bridge-computer`：列窗口、截图、打字、组合键、点击、滚轮、拖拽、置前、查台账 |
-| 天气 | `lib/weather/**`：公网 IP 自动定位 → Open-Meteo 三天逐小时天气；整点/启动/`bridge-weather` 三种独立更新；07:00 与 18:00 向 `targetSessionId` 唤醒注入摘要（非 QQ 源） |
+| 天气 | `lib/weather/**`：Edge 浏览器实时定位（Bing 搜「天气」结果页，显示到区县、坐标用城市），失败回退公网 IP → Open-Meteo 三天逐小时天气；整点/启动/`bridge-weather` 三种独立更新；07:00 与 18:00 向 `targetSessionId` 唤醒注入摘要（非 QQ 源） |
 | QQ 侧写操作 | 好友申请（同意/拒绝）、删好友、改备注、改头像，全部先过 QQ 写闸；均已在真机验证通过，见[测试状态](#测试状态)。**群申请不处理** |
 
 **明确不做的三件事**：不接管审批（见[无人值守](#无人值守的安全边界)）；不在插件加载时下载或执行任何内容；不做 QQ 官方机器人，只走 OneBot 个人号。
@@ -328,11 +328,12 @@ QQ 消息 ─┬─ 不在白名单 ──────────────�
 
 ## 天气（weather）
 
-插件内部 `weather` 模块（`lib/weather/**`，不新增第三方依赖）：自动按公网 IP 定位所在地，取 Open-Meteo 三天（今天/明天/后天）逐小时天气，状态落盘到
+插件内部 `weather` 模块（`lib/weather/**`，不新增第三方依赖）：自动用 Edge 浏览器实时定位所在地（Bing 搜「天气」结果页），取 Open-Meteo 三天（今天/明天/后天）逐小时天气，状态落盘到
 `<DSH_HOME>\bridge-to-world-weather\state.json`（原子写 tmp+rename；坏文件读成 null 不崩插件）。
 
 - **三种互相独立的更新触发**：① 每个本地整点（Asia/Shanghai `xx:00:00`）；② 插件加载（`apply`）时异步更新一次，不阻塞初始化；③ 无参数工具 `bridge-weather` 调用时立即更新并返回完整状态。任何调用都不复位/不影响整点计时；并发触发串行执行，但每种触发都会真实发起一次更新。
-- **数据源**：公网 IP 定位链 `ipwho.is → freeipapi.com → ipapi.co → ip-api.com`（按序失败回退）；预报 `api.open-meteo.com`（`timezone=Asia/Shanghai`、`past_days=1`）；极端天气只做国内：`nmc.cn/rest/findAlarm` 官方预警（按所在地城市/省级气象台匹配）+ Open-Meteo 阈值兜底（暴雨/大风/大雪/雷暴/高温/低温/大雾），带所在地、时间、级别/强度；境外不请求 nmc，只用阈值。官方预警源只给发布时间、没有预计开始时间，状态里记 `startsAt` = 发布时间并标 `startsAtKind:"issued"`，注入文案显示「发布」；阈值事件严格只留 `now..+72h` 内预计开始的。
+- **自动定位（实时浏览器优先）**：每次更新（整点 / 启动 / 工具）都重新用 Edge（独立 profile `<DSH_HOME>\bridge-to-world-weather\edge-profile`，屏幕外/最小化，不碰日常 Edge 与抖音浏览器 profile）打开 Bing 搜「天气」结果页，读取页面本地天气卡片地区（如「南京市, 栖霞区」/「江苏省南京市」）及 MSN `loc` 参数（区县 + x/y）；不登录、不点位置权限、不改系统设置，有整体/页面超时，读完即关。城市经 Open-Meteo geocoding 取城市坐标（去「市/区/县」后缀、多候选、优先中国同省；`南京市`→`南京`）；反向地理编码用 BigDataCloud 补全/核对城市、省、国家。`state.location` 含 `city`（城市级，如 南京市）、`district`（栖霞区）、`displayName`（南京市栖霞区）、`region/country/countryCode/timezone`、城市 `latitude/longitude`、`source:"browser"`、`provider:"edge-bing"`；7:00/18:00 摘要头部与工具返回显示到区县，nmc 预警匹配仍用城市级/省级名。浏览器失败（启动/页面/超时/解析/城市）或城市坐标失败时按最接近方案回退并在 `diagnostics.locationAttempts` 如实记录；浏览器失败回退原公网 IP 链 `ipwho.is → freeipapi.com → ipapi.co → ip-api.com`（顺序不变），全失败不编造地区。
+- **数据源**：预报 `api.open-meteo.com`（`timezone=Asia/Shanghai`、`past_days=1`）；极端天气只做国内：`nmc.cn/rest/findAlarm` 官方预警（按所在地城市/省级气象台匹配）+ Open-Meteo 阈值兜底（暴雨/大风/大雪/雷暴/高温/低温/大雾），带所在地、时间、级别/强度；境外不请求 nmc，只用阈值。官方预警源只给发布时间、没有预计开始时间，状态里记 `startsAt` = 发布时间并标 `startsAtKind:"issued"`，注入文案显示「发布」；阈值事件严格只留 `now..+72h` 内预计开始的。
 - **升降温**：`todayVsYesterday`（今天最高 vs 昨天最高、最低 vs 昨天最低）与 `tomorrowVsToday`；任一差值 ≥5.0℃ 才报，写清升温/降温与幅度，否则为 `null`。
 - **07:00 / 18:00 唤醒注入**：只发 `readSettings().targetSessionId`（经桥现有 `ensureTargetAgent()` + `agent.followup(message)` 真正新起一轮）。07:00 摘要含「今天白天（07:00–18:00）」最高/最低 + 天气；18:00 含「今天夜间（18:00–次日 07:00）」与「明天白天（07:00–18:00）」两段；极端天气栏与升降温栏只在非空时出现。摘要只按 `state.days` 的整点数据算，日期不匹配或该时段整点缺失时跳过并记日志，不编造。
 - **不碰 QQ 状态机**：唤醒消息的 source 是 `{ kind:'plugin:dsh-bridge-to-world-weather', form:'notice', summary }`（producer-owned，不是桥自己的 `plugin:dsh-bridge-to-world`、不是 `kind:'user'`）；桥的 `user/message` 判定识别这个 kind 后按非 QQ 轮处理——不改 `state.delivery.source/pending`、不抬 `pendingFromQQ`、不触发 QQ 出站。
@@ -507,7 +508,7 @@ lib/
 ├─ browser/        Edge 驱动（playwright-core，vendor 内置）
 ├─ web/            网页阅读与搜索
 ├─ media/          抽帧、音频分析、看图
-├─ weather/        天气：定位 / Open-Meteo / nmc 预警 / 状态落盘 / 摘要 / 运行时定时
+├─ weather/        天气：Edge 浏览器 + IP 回退定位 / Open-Meteo / nmc 预警 / 状态落盘 / 摘要 / 运行时定时
 ├─ whisper/        本地听写（Python 脚本 + 包装）
 └─ t2i/            文字转图
 tools/             dsh-computer.ps1（键鼠）
