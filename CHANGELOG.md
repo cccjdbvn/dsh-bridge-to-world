@@ -1,5 +1,14 @@
 # 更新日志 / Changelog
 
+## 未发布 — 2026-12-30 weather 注入播报精简（T-WORLD-WEATHER-FORMAT-20261230，自测绿待独立验证）
+
+- **只改 7:00 / 18:00 注入文本**（`lib/weather/summary.js` 的 `buildWakeSummary`）：标题去掉时间 `[天气播报 · YYYY-MM-DD · 南京市栖霞区]`（地区仍取 `location.displayName || city`）；温度段改为 `今天白天：{min}℃—{max}℃；{短天气}`（18:00：`今天夜间：…` + `明天白天：…`），min 在前、max 在后，天气只用 `period.weather` 简短短语（不写降水量/能见度等细节）。
+- **风按国家大风预警蓝色线**：只有该时段 `period.maxWindScale >= 6 || period.maxGustScale >= 7` 才在段末追加 `，${period.windText}`；未达线不写风。
+- **预警行只列 nmc 官方名称**：`天气预警：寒潮蓝色预警、大风蓝色预警`（名称 = `type + level + '预警'`，去重、type 已含「预警」不重复、缺字段从 title 兜底）；阈值推导事件（`official:false` / `kind:'threshold'`）不进注入；无官方预警则整行不出现。
+- **升降温行带幅度**：`今天有明显升温 X℃` / `今天有明显降温 X℃`（7:00，`todayVsYesterday`）；`明天有明显…`（18:00，`tomorrowVsToday`）；同向 max/min 取 `magnitude` 较大者，两方向都显著写 `明天有明显升温 6℃、明显降温 5.2℃`（主体只写一次）；幅度用 `fmtNum`（整数不补 `.0`），不再写「vs」前缀与「最高温/最低温」细节。
+- **未改**：`state.json`、`extreme`、`changes.summary`、`period.text`、`computeTrend/trendItem`、`bridge-weather` 返回结构，以及定位/触发/唤醒目标/QQ 隔离口径；`weatherMessageSource` 的 summary 仍保留。
+- **测试**：新增 `test-weather-format.mjs` 11（7:00/18:00 全文、风阈值 5/6 不写与 6/6、5/7 写、官方预警名称/多条/去重/兜底、阈值事件排除、升降温 up/down/both/取大/幅度格式、空栏、旧 state 回退、门禁）；更新 `test-weather.mjs` U10/U11、`test-weather-runtime.mjs` R4、`test-weather-integration.mjs` I4、`test-weather-location.mjs` L10 的旧播报文案期望（逐条报备见 `F:\DSH\make-plugin\world-weather-format-20261230\REPORT-weather-format-impl.md`）；`run-tests.mjs` 21 套 696 → **22 套 707**（全量 707/707、失败套数 0）。
+
 ## 未发布 — 2026-12-30 weather 实时定位（T-WORLD-WEATHER-LOC-20261230，自测绿待独立验证）
 
 - **自动定位从 IP 改为 Edge 浏览器实时探测**：每次天气状态更新（整点 / 启动 / `bridge-weather` 工具）都重新用 Edge 打开 Bing 搜「天气」结果页（`lib/weather/browser.js`），读取页面本地天气卡片（如「南京市, 栖霞区」/「江苏省南京市」）与 MSN 天气链接的 `loc` 参数（base64url JSON：区县 + x/y 坐标）；不缓存上次结果、不硬编码地区。浏览器用 weather 状态目录下的独立 `edge-profile`、屏幕外/最小化、整体 45s / 单页 20s 超时、读完必定 `close()`；不碰日常 Edge 与抖音浏览器 profile，不登录、不点「允许位置访问」、不改系统定位设置。
